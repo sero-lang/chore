@@ -1,15 +1,15 @@
-import core [Err Maybe Result]
+import core [Empty format]
 import core/cmd [command]
 import core/parser [parse]
-import core/testing [describe test all eq ok is_nil]
+import core/testing [describe test all eq ok]
 import task [deftask $ make_app dispatch format_help format_list format_task_help format_cmd augment_tasks_ast load_tasks_ast]
 
 ; Shared helper function (tasks call normal functions rather than each other)
-anno greet_helper [Str Int Bool] (Result Str Nil)
+anno greet_helper [Str Int Bool] (Result Nil Str)
 defn greet_helper [who _times _loud]
     if (= who "bad")
-        Err "refusing to greet bad"
-        nil
+        Error "refusing to greet bad"
+        Ok Nil
 
 ; --- Sample tasks defined with deftask ---
 
@@ -26,24 +26,27 @@ deftask deploy
     :arg extra (Vec Str) "Extra targets"
     :kwarg port Int {:long "port" :short "p" :default 8080 :desc "Port to bind"}
     :kwarg token Str {:long "token" :desc "API token"}
-    :kwarg tag (Maybe Str) {:long "tag" :desc "Optional release tag"}
+    :kwarg tag (Option Str) {:long "tag" :desc "Optional release tag"}
     :kwarg labels (Vec Str) {:long "label" :short "L" :desc "Labels"}
     :flag dry_run {:long "dry-run" :short "d" :desc "Dry run mode"}
     :flag verbose {:long "verbose" :short "v" :desc "Verbose logs"}
     if (env.empty?)
-        Err "empty env"
-        nil
+        Error "empty env"
+        Ok Nil
 
 deftask math_task
     :doc "Test Int args and defaults"
     :arg base Int {:default 10 :desc "Base integer"}
-    :arg opt (Maybe Int) "Optional offset"
+    :arg opt (Option Int) "Optional offset"
     :kwarg nums (Vec Int) {:long "num" :desc "Numbers to add"}
-    nil
+    Ok Nil
+
+deftask empty_body
+    :doc "No explicit body expression"
 
 deftask fail_step
     :doc "Always fails"
-    Err "step exploded"
+    Error "step exploded"
 
 deftask default_task
     :doc "Default task calling shared helper"
@@ -51,17 +54,17 @@ deftask default_task
     greet_helper "world" 2 true
 
 deftask verify_values
-    :doc "Returns Err unless decoded values match expected values"
+    :doc "Returns Error unless decoded values match expected values"
     :arg env Str "Env"
     :arg rest (Vec Str) "Rest"
     :kwarg port Int {:long "port" :short "p" :default 8080 :desc "Port"}
-    :kwarg tag (Maybe Str) {:long "tag" :desc "Tag"}
+    :kwarg tag (Option Str) {:long "tag" :desc "Tag"}
     :kwarg nums (Vec Int) {:long "num" :short "N" :desc "Nums"}
     :flag dry_run {:long "dry-run" :short "d" :desc "Dry run"}
     let ok_env (= env "prod")
     let ok_rest (= rest ["api" "web"])
     let ok_port (= port 9000)
-    let ok_tag (= tag "v2")
+    let ok_tag (= tag (Some "v2"))
     let ok_nums (= nums [(0.- 1) 42])
     if ok_env
         if ok_rest
@@ -69,20 +72,20 @@ deftask verify_values
                 if ok_tag
                     if ok_nums
                         if dry_run
-                            nil
-                            Err "dry_run mismatch"
-                        Err (concat "nums mismatch: " (str nums))
-                    Err (concat "tag mismatch: " (str tag))
-                Err (concat "port mismatch: " (str port))
-            Err (concat "rest mismatch: " (str rest))
-        Err (concat "env mismatch: " env)
+                            Ok Nil
+                            Error "dry_run mismatch"
+                        Error (format "nums mismatch: {}" nums)
+                    Error (format "tag mismatch: {}" tag)
+                Error (format "port mismatch: {}" port)
+            Error (format "rest mismatch: {}" rest)
+        Error (format "env mismatch: {}" env)
 
 let sample_app
-    make_app "lake" "Sample project tasks" "default_task"
-        , [__task_greet __task_deploy __task_math_task __task_fail_step __task_default_task __task_verify_values]
+    make_app "lake" "Sample project tasks" (Some "default_task")
+        , [__task_greet __task_deploy __task_math_task __task_empty_body __task_fail_step __task_default_task __task_verify_values]
 
 let no_default_app
-    make_app "lake" "No default app" nil [__task_greet]
+    make_app "lake" "No default app" None [__task_greet]
 
 describe "lake/task"
     describe "auto-documentation (--help, --list, help <task>, <task> --help)"
@@ -97,10 +100,10 @@ describe "lake/task"
                 eq (r1 :stderr) ""
                 eq r2 r1
                 eq r3 r1
-                ok ((r1 :stdout).contains? "Sample project tasks")
-                ok ((r1 :stdout).contains? "lake <task> [args...] [options...]")
-                ok ((r1 :stdout).contains? "Greet someone")
-                ok ((r1 :stdout).contains? "Default task calling shared helper (default)")
+                ok ((r1 :stdout).includes? "Sample project tasks")
+                ok ((r1 :stdout).includes? "lake <task> [args...] [options...]")
+                ok ((r1 :stdout).includes? "Greet someone")
+                ok ((r1 :stdout).includes? "Default task calling shared helper (default)")
 
         test "--list and -l print aligned task list"
             let r1 (dispatch sample_app ["--list"])
@@ -109,8 +112,8 @@ describe "lake/task"
                 eq (r1 :code) 0
                 eq (r1 :stdout) (format_list sample_app)
                 eq r2 r1
-                ok ((r1 :stdout).contains? "greet")
-                ok ((r1 :stdout).contains? "deploy")
+                ok ((r1 :stdout).includes? "greet")
+                ok ((r1 :stdout).includes? "deploy")
 
         test "help <task> and <task> --help document arg, kwarg, and flag types and defaults"
             let r1 (dispatch sample_app ["help" "deploy"])
@@ -122,20 +125,20 @@ describe "lake/task"
                 eq (r1 :stderr) ""
                 eq r2 r1
                 eq r3 r1
-                ok (out.contains? "deploy — Deploy a service")
-                ok (out.contains? "lake deploy <env: Str> [extra...: (Vec Str)] [options...]")
-                ok (out.contains? "env")
-                ok (out.contains? "Target environment (required)")
-                ok (out.contains? "(Vec Str)")
-                ok (out.contains? "-p, --port")
-                ok (out.contains? "Int")
-                ok (out.contains? "Port to bind (default: 8080)")
-                ok (out.contains? "--token")
-                ok (out.contains? "API token (required)")
-                ok (out.contains? "(Maybe Str)")
-                ok (out.contains? "-d, --dry-run")
-                ok (out.contains? "Bool")
-                ok (out.contains? "Dry run mode (default: false)")
+                ok (out.includes? "deploy — Deploy a service")
+                ok (out.includes? "lake deploy <env: Str> [extra...: (Vec Str)] [options...]")
+                ok (out.includes? "env")
+                ok (out.includes? "Target environment (required)")
+                ok (out.includes? "(Vec Str)")
+                ok (out.includes? "-p, --port")
+                ok (out.includes? "Int")
+                ok (out.includes? "Port to bind (default: 8080)")
+                ok (out.includes? "--token")
+                ok (out.includes? "API token (required)")
+                ok (out.includes? "(Option Str)")
+                ok (out.includes? "-d, --dry-run")
+                ok (out.includes? "Bool")
+                ok (out.includes? "Dry run mode (default: false)")
 
         test "no-arg invocation runs :default when set, or prints help when unset"
             let r_def (dispatch sample_app [])
@@ -152,12 +155,14 @@ describe "lake/task"
             let r1 (dispatch sample_app ["greet" "--loud" "alice"])
             let r2 (dispatch sample_app ["greet" "-l" "alice" "-n" "3"])
             let r3 (dispatch sample_app ["greet" "alice" "--times=4"])
+            let r4 (dispatch sample_app ["empty_body"])
             all
                 eq (r1 :code) 0
                 eq (r2 :code) 0
                 eq (r3 :code) 0
+                eq (r4 :code) 0
 
-        test "supports short flag clusters, repeatable kwargs, optional Maybes, variadics, and --"
+        test "supports short flag clusters, repeatable kwargs, optional Options, variadics, and --"
             let r1 (dispatch sample_app ["deploy" "-dv" "--token" "tok" "--label" "a" "-L=b" "prod" "api" "web"])
             let r2 (dispatch sample_app ["deploy" "--token=tok" "--" "--not-a-flag"])
             let r3 (dispatch sample_app ["math_task" "-5" "42" "--num" "-1" "--num=9"])
@@ -185,27 +190,27 @@ describe "lake/task"
             let extra_arg (dispatch sample_app ["greet" "alice" "extra"])
             all
                 eq (u_task :code) 2
-                ok ((u_task :stderr).contains? "unknown task: nope")
+                ok ((u_task :stderr).includes? "unknown task: nope")
                 eq (u_global :code) 2
-                ok ((u_global :stderr).contains? "unknown global option: --wat")
+                ok ((u_global :stderr).includes? "unknown global option: --wat")
                 eq (u_opt :code) 2
-                ok ((u_opt :stderr).contains? "unknown option: --unknown")
+                ok ((u_opt :stderr).includes? "unknown option: --unknown")
                 eq (fl_val :code) 2
-                ok ((fl_val :stderr).contains? "does not take a value")
+                ok ((fl_val :stderr).includes? "does not take a value")
                 eq (kw_miss_val :code) 2
-                ok ((kw_miss_val :stderr).contains? "requires a value")
+                ok ((kw_miss_val :stderr).includes? "requires a value")
                 eq (kw_cluster :code) 2
-                ok ((kw_cluster :stderr).contains? "cannot be clustered")
+                ok ((kw_cluster :stderr).includes? "cannot be clustered")
                 eq (miss_arg :code) 2
-                ok ((miss_arg :stderr).contains? "missing required argument <who>")
+                ok ((miss_arg :stderr).includes? "missing required argument <who>")
                 eq (miss_kw :code) 2
-                ok ((miss_kw :stderr).contains? "missing required option --token")
+                ok ((miss_kw :stderr).includes? "missing required option --token")
                 eq (bad_int :code) 2
-                ok ((bad_int :stderr).contains? "invalid Int for --times")
+                ok ((bad_int :stderr).includes? "invalid Int for --times")
                 eq (extra_arg :code) 2
-                ok ((extra_arg :stderr).contains? "unexpected argument: extra")
+                ok ((extra_arg :stderr).includes? "unexpected argument: extra")
 
-        test "runtime Err exits with code 1 without printing usage"
+        test "runtime Error exits with code 1 without printing usage"
             let r1 (dispatch sample_app ["greet" "bad"])
             let r2 (dispatch sample_app ["fail_step"])
             all
@@ -219,41 +224,57 @@ describe "lake/task"
             let c (command "go" ["build" "-ldflags" "-s -w" "" "main.go"])
             eq (format_cmd c) "+ go build -ldflags \"-s -w\" \"\" main.go"
 
-        test "task $ maps exit 0 to nil and non-zero to Err"
+        test "task $ maps exit 0 to Ok Nil and non-zero to Error"
             let ok1 ($ true)
             let err1 ($ false)
             all
-                is_nil ok1
-                eq err1 (Err "command \"false\" exited with status 1")
+                eq ok1 (Ok Nil)
+                eq err1 (Error "command \"false\" exited with status 1")
 
     describe "AST task discovery & loader"
-        test "augment_tasks_ast discovers deftask forms and :default"
-            let src "deftask a\n    :doc \"A\"\n    nil\n\ndeftask b\n    :default\n    nil\n"
+        test "augment_tasks_ast discovers bare and qualified deftask forms and :default"
+            let src "deftask a\n    :doc \"A\"\n    Ok Nil\n\ntask/deftask b\n    :default\n    Ok Nil\n"
             match (parse src)
-                (Err _)
+                (Error _)
                     ok false
-                prog
-                    let res (augment_tasks_ast prog)
-                    let text (str (res :ast))
-                    all
-                        eq (res :ok) true
-                        ok (text.contains? "__task_a")
-                        ok (text.contains? "__task_b")
-                        ok (text.contains? "make_app ) lake  b [ __task_a __task_b ]")
+                (Ok prog)
+                    match (augment_tasks_ast prog)
+                        (Error _)
+                            ok false
+                        (Ok ast_prog)
+                            let text (ast_prog.to_str)
+                            all
+                                ok (text.includes? "__task_a")
+                                ok (text.includes? "__task_b")
+                                ok (text.includes? "__lake_task/make_app lake  ( Some b ) [ __task_a __task_b ]")
+
+        test "augment_tasks_ast emits None when no :default task is marked"
+            let src "deftask only\n    Ok Nil\n"
+            match (parse src)
+                (Error _)
+                    ok false
+                (Ok prog)
+                    match (augment_tasks_ast prog)
+                        (Error _)
+                            ok false
+                        (Ok ast_prog)
+                            ok ((ast_prog.to_str).includes? "__lake_task/make_app lake  None [ __task_only ]")
 
         test "augment_tasks_ast rejects duplicate :default markers"
-            let src "deftask a\n    :default\n    nil\n\ndeftask b\n    :default\n    nil\n"
+            let src "deftask a\n    :default\n    Ok Nil\n\ndeftask b\n    :default\n    Ok Nil\n"
             match (parse src)
-                (Err _)
+                (Error _)
                     ok false
-                prog
-                    let res (augment_tasks_ast prog)
-                    all
-                        eq (res :ok) false
-                        ok ((res :err).contains? "multiple tasks marked :default (a and b)")
+                (Ok prog)
+                    match (augment_tasks_ast prog)
+                        (Ok _)
+                            ok false
+                        (Error msg)
+                            ok (msg.includes? "multiple tasks marked :default (a and b)")
 
         test "load_tasks_ast reports missing file cleanly"
-            let res (load_tasks_ast "__missing_tasks_99999.x")
-            all
-                eq (res :ok) false
-                eq (res :err) "lake: __missing_tasks_99999.x not found in current directory"
+            match (load_tasks_ast "__missing_tasks_99999.x")
+                (Ok _)
+                    ok false
+                (Error msg)
+                    eq msg "lake: __missing_tasks_99999.x not found in current directory"

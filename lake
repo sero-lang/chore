@@ -2,7 +2,4 @@
 
 import task __lake_task
 
-let __lake_res (__lake_task.load_tasks_ast "tasks.x")
-if (__lake_res :ok)
-    eval (__lake_res :ast)
-    __lake_task.fail_and_exit (__lake_res :err)
+__lake_task/load_and_run "tasks.x"

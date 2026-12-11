@@ -1,40 +1,39 @@
 ; Echoed, streaming command execution (`$`) for lake tasks.
-; Wraps core/cmd's streaming `.exec` to print `+ <cmd...>` to stderr and return `(Result Str Nil)`.
+; Wraps core/cmd's streaming `.exec` to print `+ <cmd...>` to stderr and return `(Result Nil Str)`.
 
 import core/cmd [Command ExecError build_cmd_ast]
-import core/os [eprintln]
+import core/io [eprintln]
 
 anno format_cmd_token [Str] Str
 defn format_cmd_token [s]
-    if (or (s.empty?) (or (s.contains? " ") (or (s.contains? "\t") (s.contains? "\n"))))
-        do
-            let esc (((s.replace "\"" "\\\"").replace "\n" "\\n").replace "\t" "\\t")
-            concat "\"" esc "\""
+    if (or (s.empty?) (or (s.includes? " ") (or (s.includes? "\t") (s.includes? "\n"))))
+        local [esc (((s.replace "\"" "\\\"").replace "\n" "\\n").replace "\t" "\\t")]
+            format "\"{}\"" esc
         s
 
+;; Formats a Command as a shell-style `+ <program> <args...>` trace line.
 anno format_cmd [Command] Str
 defn format_cmd [c]
-    let cmd_args (c :args)
-    anno go [Int Str] Str
-    defn go [i acc]
-        match (cmd_args.get i)
-            Nil
-                acc
-            a
-                go (i.+ 1) (concat acc " " (format_cmd_token a))
-    go 0 (concat "+ " (format_cmd_token (c :program)))
+    (c :args).reduce (format "+ {}" (format_cmd_token (c :program)))
+        fn [acc a]
+            format "{} {}" acc (format_cmd_token a)
 
-anno run_echoed [Command] (Result Str Nil)
+;; Echoes c to stderr, executes it with live streaming output, and returns `Ok Nil`
+;; on exit 0 or `Error msg` on spawn failure or non-zero exit status.
+anno run_echoed [Command] (Result Nil Str)
 defn run_echoed [c]
     eprintln (format_cmd c)
     match (c.exec)
-        (Err e)
-            Err (e :message)
-        code
+        (Error e)
+            Error (e :message)
+        (Ok code)
             if (= code 0)
-                nil
-                Err (concat "command \"" (c :program) "\" exited with status " (str code))
+                Ok Nil
+                Error (format "command \"{}\" exited with status {}" (c :program) code)
 
+;; Executes an external command with live streaming output and stderr echoing (`+ ...`).
+;; Bare words become literal argv tokens; `~expr` interpolates via ToStr; `~..expr` splices a `(Vec Str)`.
+;; Returns `(Result Nil Str)` (`Ok Nil` on exit 0, `Error msg` on failure).
 defmacro $ [..tokens]
-    let cmd_ast (build_cmd_ast tokens)
-    `(~run_echoed ~cmd_ast)
+    local [cmd_ast (build_cmd_ast tokens)]
+        `(~run_echoed ~cmd_ast)

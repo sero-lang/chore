@@ -1,430 +1,365 @@
 ; Schema-aware CLI argv parser and typed parameter decoders for lake.
 
-anno make_usage_err [Str] (Err TaskFailure)
-defn make_usage_err [msg]
-    Err (TaskFailure {:kind :usage :message msg})
+anno usage_failure [Str] TaskFailure
+defn usage_failure [msg]
+    TaskFailure {:kind UsageFailure :message msg}
 
 anno starts_with_digit? [Str] Bool
 defn starts_with_digit? [s]
-    match (s.slice 0 1)
-        Nil
+    match (s.subs 0 1)
+        None
             false
-        ch
-            match (ch.parse_int)
-                Nil
-                    false
-                _
-                    true
+        (Some ch)
+            (ch.parse_int).some?
 
-anno find_kwarg_by_long [(Vec KwargSpec) Str] (Maybe KwargSpec)
+anno find_kwarg_by_long [(Vec KwargSpec) Str] (Option KwargSpec)
 defn find_kwarg_by_long [specs target]
-    anno go [Int] (Maybe KwargSpec)
+    anno go [Int] (Option KwargSpec)
     defn go [i]
-        match (specs.get i)
-            Nil
-                nil
-            spec
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
                 match (spec :long)
-                    Nil
-                        go (i.+ 1)
-                    l
+                    (Some l)
                         if (= l target)
-                            spec
+                            Some spec
                             go (i.+ 1)
+                    None
+                        go (i.+ 1)
     go 0
 
-anno find_kwarg_by_short [(Vec KwargSpec) Str] (Maybe KwargSpec)
+anno find_kwarg_by_short [(Vec KwargSpec) Str] (Option KwargSpec)
 defn find_kwarg_by_short [specs target]
-    anno go [Int] (Maybe KwargSpec)
+    anno go [Int] (Option KwargSpec)
     defn go [i]
-        match (specs.get i)
-            Nil
-                nil
-            spec
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
                 match (spec :short)
-                    Nil
-                        go (i.+ 1)
-                    s
+                    (Some s)
                         if (= s target)
-                            spec
+                            Some spec
                             go (i.+ 1)
+                    None
+                        go (i.+ 1)
     go 0
 
-anno find_flag_by_long [(Vec FlagSpec) Str] (Maybe FlagSpec)
+anno find_flag_by_long [(Vec FlagSpec) Str] (Option FlagSpec)
 defn find_flag_by_long [specs target]
-    anno go [Int] (Maybe FlagSpec)
+    anno go [Int] (Option FlagSpec)
     defn go [i]
-        match (specs.get i)
-            Nil
-                nil
-            spec
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
                 match (spec :long)
-                    Nil
-                        go (i.+ 1)
-                    l
+                    (Some l)
                         if (= l target)
-                            spec
+                            Some spec
                             go (i.+ 1)
+                    None
+                        go (i.+ 1)
     go 0
 
-anno find_flag_by_short [(Vec FlagSpec) Str] (Maybe FlagSpec)
+anno find_flag_by_short [(Vec FlagSpec) Str] (Option FlagSpec)
 defn find_flag_by_short [specs target]
-    anno go [Int] (Maybe FlagSpec)
+    anno go [Int] (Option FlagSpec)
     defn go [i]
-        match (specs.get i)
-            Nil
-                nil
-            spec
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
                 match (spec :short)
-                    Nil
-                        go (i.+ 1)
-                    s
+                    (Some s)
                         if (= s target)
-                            spec
+                            Some spec
                             go (i.+ 1)
+                    None
+                        go (i.+ 1)
     go 0
 
 anno has_variadic_arg? [(Vec ArgSpec)] Bool
 defn has_variadic_arg? [specs]
-    anno go [Int] Bool
-    defn go [i]
-        match (specs.get i)
-            Nil
-                false
-            spec
-                if (spec :variadic)
-                    true
-                    go (i.+ 1)
-    go 0
+    specs.reduce false (fn [acc spec] (or acc (spec :variadic)))
 
-anno parse_task_argv [Task (Vec Str)] (Result TaskFailure (Union Keyword ParsedInput))
+;; Parses task-specific argv tokens against task's arg, kwarg, and flag schemas.
+anno parse_task_argv [Task (Vec Str)] (Result ParseOutcome TaskFailure)
 defn parse_task_argv [task raw]
     let arg_specs (task :args)
     let kw_specs (task :kwargs)
     let fl_specs (task :flags)
 
-    anno push_rest [Int (Vec Str)] (Vec Str)
-    defn push_rest [i acc]
-        match (raw.get i)
-            Nil
-                acc
-            tok
-                push_rest (i.+ 1) (acc.push tok)
-
-    anno parse_cluster [Str Int (Vec Str)] (Result TaskFailure (Vec Str))
+    anno parse_cluster [Str Int (Vec Str)] (Result (Vec Str) TaskFailure)
     defn parse_cluster [s j acc]
-        match (s.slice j (j.+ 1))
-            Nil
-                acc
-            ch
+        match (s.subs j (j.+ 1))
+            None
+                Ok acc
+            (Some ch)
                 match (find_flag_by_short fl_specs ch)
-                    Nil
+                    None
                         match (find_kwarg_by_short kw_specs ch)
-                            Nil
-                                make_usage_err (concat "unknown option: -" ch)
-                            _
-                                make_usage_err (concat "option -" ch " requires a value and cannot be clustered")
-                    spec
-                        parse_cluster s (j.+ 1) (acc.push (spec :name))
+                            None
+                                Error (usage_failure (format "unknown option: -{}" ch))
+                            (Some _)
+                                Error (usage_failure (format "option -{} requires a value and cannot be clustered" ch))
+                    (Some spec)
+                        parse_cluster s (j.+ 1) (acc.conj (spec :name))
 
-    anno finish [(Vec Str) (Vec [Str Str]) (Vec Str)] (Result TaskFailure (Union Keyword ParsedInput))
+    anno finish [(Vec Str) (Vec [Str Str]) (Vec Str)] (Result ParseOutcome TaskFailure)
     defn finish [pos kw fl]
-        if (and ((has_variadic_arg? arg_specs).not) ((pos.len).> (arg_specs.len)))
-            match (pos.get (arg_specs.len))
-                Nil
-                    make_usage_err "too many arguments"
-                extra
-                    make_usage_err (concat "unexpected argument: " extra)
-            ParsedInput {:args pos :kwargs kw :flags fl}
+        if (and ((has_variadic_arg? arg_specs).not) ((pos.count).> (arg_specs.count)))
+            match (pos.nth (arg_specs.count))
+                None
+                    Error (usage_failure "too many arguments")
+                (Some extra)
+                    Error (usage_failure (format "unexpected argument: {}" extra))
+            Ok (Parsed (ParsedInput {:args pos :kwargs kw :flags fl}))
 
-    anno step [Int (Vec Str) (Vec [Str Str]) (Vec Str)] (Result TaskFailure (Union Keyword ParsedInput))
+    anno step [Int (Vec Str) (Vec [Str Str]) (Vec Str)] (Result ParseOutcome TaskFailure)
     defn step [i pos kw fl]
-        match (raw.get i)
-            Nil
+        match (raw.nth i)
+            None
                 finish pos kw fl
-            tok
-                if (= tok "--")
-                    finish (push_rest (i.+ 1) pos) kw fl
-                    if (or (= tok "--help") (= tok "-h"))
-                        :help
-                        if (tok.starts_with? "--")
-                            do
-                                let long_rest (tok.trim_prefix "--")
-                                match (long_rest.split_once "=")
-                                    Nil
-                                        match (find_flag_by_long fl_specs long_rest)
-                                            Nil
-                                                match (find_kwarg_by_long kw_specs long_rest)
-                                                    Nil
-                                                        make_usage_err (concat "unknown option: --" long_rest)
-                                                    spec
-                                                        match (raw.get (i.+ 1))
-                                                            Nil
-                                                                make_usage_err (concat "option --" long_rest " requires a value")
-                                                            v
-                                                                step (i.+ 2) pos (kw.push [(spec :name) v]) fl
-                                            spec
-                                                step (i.+ 1) pos kw (fl.push (spec :name))
-                                    [k v]
-                                        match (find_kwarg_by_long kw_specs k)
-                                            Nil
-                                                match (find_flag_by_long fl_specs k)
-                                                    Nil
-                                                        make_usage_err (concat "unknown option: --" k)
-                                                    _
-                                                        make_usage_err (concat "flag --" k " does not take a value")
-                                            spec
-                                                step (i.+ 1) pos (kw.push [(spec :name) v]) fl
-                            if (and (tok.starts_with? "-") ((= tok "-").not))
-                                do
-                                    let short_rest (tok.trim_prefix "-")
-                                    if (starts_with_digit? short_rest)
-                                        step (i.+ 1) (pos.push tok) kw fl
-                                        match (short_rest.split_once "=")
-                                            Nil
-                                                if (= (short_rest.len) 1)
-                                                    match (find_flag_by_short fl_specs short_rest)
-                                                        Nil
-                                                            match (find_kwarg_by_short kw_specs short_rest)
-                                                                Nil
-                                                                    make_usage_err (concat "unknown option: -" short_rest)
-                                                                spec
-                                                                    match (raw.get (i.+ 1))
-                                                                        Nil
-                                                                            make_usage_err (concat "option -" short_rest " requires a value")
-                                                                        v
-                                                                            step (i.+ 2) pos (kw.push [(spec :name) v]) fl
-                                                        spec
-                                                            step (i.+ 1) pos kw (fl.push (spec :name))
-                                                    match (parse_cluster short_rest 0 fl)
-                                                        (Err e)
-                                                            Err e
-                                                        new_fl
-                                                            step (i.+ 1) pos kw new_fl
-                                            [k v]
-                                                match (find_kwarg_by_short kw_specs k)
-                                                    Nil
-                                                        match (find_flag_by_short fl_specs k)
-                                                            Nil
-                                                                make_usage_err (concat "unknown option: -" k)
-                                                            _
-                                                                make_usage_err (concat "flag -" k " does not take a value")
-                                                    spec
-                                                        step (i.+ 1) pos (kw.push [(spec :name) v]) fl
-                                step (i.+ 1) (pos.push tok) kw fl
+            (Some tok)
+                cond
+                    (= tok "--")
+                        finish (pos.concat (raw.drop (i.+ 1))) kw fl
+                    (or (= tok "--help") (= tok "-h"))
+                        Ok HelpRequested
+                    (tok.starts_with? "--")
+                        local [long_rest (tok.trim_prefix "--")]
+                            match (long_rest.split_once "=")
+                                None
+                                    match (find_flag_by_long fl_specs long_rest)
+                                        None
+                                            match (find_kwarg_by_long kw_specs long_rest)
+                                                None
+                                                    Error (usage_failure (format "unknown option: --{}" long_rest))
+                                                (Some spec)
+                                                    match (raw.nth (i.+ 1))
+                                                        None
+                                                            Error (usage_failure (format "option --{} requires a value" long_rest))
+                                                        (Some v)
+                                                            step (i.+ 2) pos (kw.conj [(spec :name) v]) fl
+                                        (Some spec)
+                                            step (i.+ 1) pos kw (fl.conj (spec :name))
+                                (Some [k v])
+                                    match (find_kwarg_by_long kw_specs k)
+                                        None
+                                            match (find_flag_by_long fl_specs k)
+                                                None
+                                                    Error (usage_failure (format "unknown option: --{}" k))
+                                                (Some _)
+                                                    Error (usage_failure (format "flag --{} does not take a value" k))
+                                        (Some spec)
+                                            step (i.+ 1) pos (kw.conj [(spec :name) v]) fl
+                    (and (tok.starts_with? "-") ((= tok "-").not))
+                        local [short_rest (tok.trim_prefix "-")]
+                            if (starts_with_digit? short_rest)
+                                step (i.+ 1) (pos.conj tok) kw fl
+                                match (short_rest.split_once "=")
+                                    None
+                                        if (= (short_rest.count) 1)
+                                            match (find_flag_by_short fl_specs short_rest)
+                                                None
+                                                    match (find_kwarg_by_short kw_specs short_rest)
+                                                        None
+                                                            Error (usage_failure (format "unknown option: -{}" short_rest))
+                                                        (Some spec)
+                                                            match (raw.nth (i.+ 1))
+                                                                None
+                                                                    Error (usage_failure (format "option -{} requires a value" short_rest))
+                                                                (Some v)
+                                                                    step (i.+ 2) pos (kw.conj [(spec :name) v]) fl
+                                                (Some spec)
+                                                    step (i.+ 1) pos kw (fl.conj (spec :name))
+                                            match (parse_cluster short_rest 0 fl)
+                                                (Error e)
+                                                    Error e
+                                                (Ok new_fl)
+                                                    step (i.+ 1) pos kw new_fl
+                                    (Some [k v])
+                                        match (find_kwarg_by_short kw_specs k)
+                                            None
+                                                match (find_flag_by_short fl_specs k)
+                                                    None
+                                                        Error (usage_failure (format "unknown option: -{}" k))
+                                                    (Some _)
+                                                        Error (usage_failure (format "flag -{} does not take a value" k))
+                                            (Some spec)
+                                                step (i.+ 1) pos (kw.conj [(spec :name) v]) fl
+                    else
+                        step (i.+ 1) (pos.conj tok) kw fl
 
     step 0 [] [] []
 
 ; --- Typed parameter decoders ---
 
-anno lookup_kwarg_last [(Vec [Str Str]) Str] (Maybe Str)
+anno lookup_kwarg_last [(Vec [Str Str]) Str] (Option Str)
 defn lookup_kwarg_last [items key]
-    anno go [Int] (Maybe Str)
-    defn go [i]
-        if (i.< 0)
-            nil
-            match (items.get i)
-                Nil
-                    nil
-                [k v]
-                    if (= k key)
-                        v
-                        go (i.- 1)
-    go ((items.len).- 1)
+    items.reduce None
+        fn [acc [k v]]
+            if (= k key)
+                Some v
+                acc
 
 anno lookup_kwarg_all [(Vec [Str Str]) Str] (Vec Str)
 defn lookup_kwarg_all [items key]
-    anno go [Int (Vec Str)] (Vec Str)
-    defn go [i acc]
-        match (items.get i)
-            Nil
-                acc
-            [k v]
-                if (= k key)
-                    go (i.+ 1) (acc.push v)
-                    go (i.+ 1) acc
-    go 0 []
+    (items.filter (fn [[k _]] (= k key))).map (fn [[_ v]] v)
 
-anno slice_str_vec [(Vec Str) Int] (Vec Str)
-defn slice_str_vec [xs start]
-    anno go [Int (Vec Str)] (Vec Str)
-    defn go [i acc]
-        match (xs.get i)
-            Nil
-                acc
-            item
-                go (i.+ 1) (acc.push item)
-    go start []
-
-anno parse_int_vec [(Vec Str) Str] (Result TaskFailure (Vec Int))
+anno parse_int_vec [(Vec Str) Str] (Result (Vec Int) TaskFailure)
 defn parse_int_vec [xs label]
-    anno go [Int (Vec Int)] (Result TaskFailure (Vec Int))
+    anno go [Int (Vec Int)] (Result (Vec Int) TaskFailure)
     defn go [i acc]
-        match (xs.get i)
-            Nil
-                acc
-            raw
+        match (xs.nth i)
+            None
+                Ok acc
+            (Some raw)
                 match (raw.parse_int)
-                    Nil
-                        make_usage_err (concat "invalid Int for " label ": \"" raw "\"")
-                    n
-                        go (i.+ 1) (acc.push n)
+                    None
+                        Error (usage_failure (format "invalid Int for {}: \"{}\"" label raw))
+                    (Some n)
+                        go (i.+ 1) (acc.conj n)
     go 0 []
 
-anno arg_str [ParsedInput Int Str] (Result TaskFailure Str)
+anno arg_str [ParsedInput Int Str] (Result Str TaskFailure)
 defn arg_str [input idx name]
-    match ((input :args).get idx)
-        Nil
-            make_usage_err (concat "missing required argument <" name ">")
-        v
-            v
+    match ((input :args).nth idx)
+        None
+            Error (usage_failure (format "missing required argument <{}>" name))
+        (Some v)
+            Ok v
 
-anno arg_str_default [ParsedInput Int Str Str] (Result TaskFailure Str)
+anno arg_str_default [ParsedInput Int Str Str] (Result Str TaskFailure)
 defn arg_str_default [input idx _ def_val]
-    match ((input :args).get idx)
-        Nil
-            def_val
-        v
-            v
+    Ok (((input :args).nth idx).unwrap_or def_val)
 
-anno arg_int [ParsedInput Int Str] (Result TaskFailure Int)
+anno arg_int [ParsedInput Int Str] (Result Int TaskFailure)
 defn arg_int [input idx name]
-    match ((input :args).get idx)
-        Nil
-            make_usage_err (concat "missing required argument <" name ">")
-        raw
+    match ((input :args).nth idx)
+        None
+            Error (usage_failure (format "missing required argument <{}>" name))
+        (Some raw)
             match (raw.parse_int)
-                Nil
-                    make_usage_err (concat "invalid Int for <" name ">: \"" raw "\"")
-                n
-                    n
+                None
+                    Error (usage_failure (format "invalid Int for <{}>: \"{}\"" name raw))
+                (Some n)
+                    Ok n
 
-anno arg_int_default [ParsedInput Int Str Int] (Result TaskFailure Int)
+anno arg_int_default [ParsedInput Int Str Int] (Result Int TaskFailure)
 defn arg_int_default [input idx name def_val]
-    match ((input :args).get idx)
-        Nil
-            def_val
-        raw
+    match ((input :args).nth idx)
+        None
+            Ok def_val
+        (Some raw)
             match (raw.parse_int)
-                Nil
-                    make_usage_err (concat "invalid Int for <" name ">: \"" raw "\"")
-                n
-                    n
+                None
+                    Error (usage_failure (format "invalid Int for <{}>: \"{}\"" name raw))
+                (Some n)
+                    Ok n
 
-anno arg_maybe_str [ParsedInput Int] (Result TaskFailure (Maybe Str))
-defn arg_maybe_str [input idx]
-    (input :args).get idx
+anno arg_option_str [ParsedInput Int] (Result (Option Str) TaskFailure)
+defn arg_option_str [input idx]
+    Ok ((input :args).nth idx)
 
-anno arg_maybe_int [ParsedInput Int Str] (Result TaskFailure (Maybe Int))
-defn arg_maybe_int [input idx name]
-    match ((input :args).get idx)
-        Nil
-            nil
-        raw
+anno arg_option_int [ParsedInput Int Str] (Result (Option Int) TaskFailure)
+defn arg_option_int [input idx name]
+    match ((input :args).nth idx)
+        None
+            Ok None
+        (Some raw)
             match (raw.parse_int)
-                Nil
-                    make_usage_err (concat "invalid Int for <" name ">: \"" raw "\"")
-                n
-                    n
+                None
+                    Error (usage_failure (format "invalid Int for <{}>: \"{}\"" name raw))
+                (Some n)
+                    Ok (Some n)
 
-anno arg_vec_str [ParsedInput Int] (Result TaskFailure (Vec Str))
+anno arg_vec_str [ParsedInput Int] (Result (Vec Str) TaskFailure)
 defn arg_vec_str [input idx]
-    slice_str_vec (input :args) idx
+    Ok ((input :args).drop idx)
 
-anno arg_vec_int [ParsedInput Int Str] (Result TaskFailure (Vec Int))
+anno arg_vec_int [ParsedInput Int Str] (Result (Vec Int) TaskFailure)
 defn arg_vec_int [input idx name]
-    parse_int_vec (slice_str_vec (input :args) idx) (concat "<" name ">")
+    parse_int_vec ((input :args).drop idx) (format "<{}>" name)
 
-anno kwarg_str [ParsedInput Str Str] (Result TaskFailure Str)
+anno kwarg_str [ParsedInput Str Str] (Result Str TaskFailure)
 defn kwarg_str [input key label]
     match (lookup_kwarg_last (input :kwargs) key)
-        Nil
-            make_usage_err (concat "missing required option " label)
-        v
-            v
+        None
+            Error (usage_failure (format "missing required option {}" label))
+        (Some v)
+            Ok v
 
-anno kwarg_str_default [ParsedInput Str Str] (Result TaskFailure Str)
+anno kwarg_str_default [ParsedInput Str Str] (Result Str TaskFailure)
 defn kwarg_str_default [input key def_val]
-    match (lookup_kwarg_last (input :kwargs) key)
-        Nil
-            def_val
-        v
-            v
+    Ok ((lookup_kwarg_last (input :kwargs) key).unwrap_or def_val)
 
-anno kwarg_int [ParsedInput Str Str] (Result TaskFailure Int)
+anno kwarg_int [ParsedInput Str Str] (Result Int TaskFailure)
 defn kwarg_int [input key label]
     match (lookup_kwarg_last (input :kwargs) key)
-        Nil
-            make_usage_err (concat "missing required option " label)
-        raw
+        None
+            Error (usage_failure (format "missing required option {}" label))
+        (Some raw)
             match (raw.parse_int)
-                Nil
-                    make_usage_err (concat "invalid Int for " label ": \"" raw "\"")
-                n
-                    n
+                None
+                    Error (usage_failure (format "invalid Int for {}: \"{}\"" label raw))
+                (Some n)
+                    Ok n
 
-anno kwarg_int_default [ParsedInput Str Str Int] (Result TaskFailure Int)
+anno kwarg_int_default [ParsedInput Str Str Int] (Result Int TaskFailure)
 defn kwarg_int_default [input key label def_val]
     match (lookup_kwarg_last (input :kwargs) key)
-        Nil
-            def_val
-        raw
+        None
+            Ok def_val
+        (Some raw)
             match (raw.parse_int)
-                Nil
-                    make_usage_err (concat "invalid Int for " label ": \"" raw "\"")
-                n
-                    n
+                None
+                    Error (usage_failure (format "invalid Int for {}: \"{}\"" label raw))
+                (Some n)
+                    Ok n
 
-anno kwarg_maybe_str [ParsedInput Str] (Result TaskFailure (Maybe Str))
-defn kwarg_maybe_str [input key]
-    lookup_kwarg_last (input :kwargs) key
+anno kwarg_option_str [ParsedInput Str] (Result (Option Str) TaskFailure)
+defn kwarg_option_str [input key]
+    Ok (lookup_kwarg_last (input :kwargs) key)
 
-anno kwarg_maybe_int [ParsedInput Str Str] (Result TaskFailure (Maybe Int))
-defn kwarg_maybe_int [input key label]
+anno kwarg_option_int [ParsedInput Str Str] (Result (Option Int) TaskFailure)
+defn kwarg_option_int [input key label]
     match (lookup_kwarg_last (input :kwargs) key)
-        Nil
-            nil
-        raw
+        None
+            Ok None
+        (Some raw)
             match (raw.parse_int)
-                Nil
-                    make_usage_err (concat "invalid Int for " label ": \"" raw "\"")
-                n
-                    n
+                None
+                    Error (usage_failure (format "invalid Int for {}: \"{}\"" label raw))
+                (Some n)
+                    Ok (Some n)
 
-anno kwarg_vec_str [ParsedInput Str] (Result TaskFailure (Vec Str))
+anno kwarg_vec_str [ParsedInput Str] (Result (Vec Str) TaskFailure)
 defn kwarg_vec_str [input key]
-    lookup_kwarg_all (input :kwargs) key
+    Ok (lookup_kwarg_all (input :kwargs) key)
 
-anno kwarg_vec_int [ParsedInput Str Str] (Result TaskFailure (Vec Int))
+anno kwarg_vec_int [ParsedInput Str Str] (Result (Vec Int) TaskFailure)
 defn kwarg_vec_int [input key label]
     parse_int_vec (lookup_kwarg_all (input :kwargs) key) label
 
 anno flag_bool [ParsedInput Str] Bool
 defn flag_bool [input key]
-    let items (input :flags)
-    anno go [Int] Bool
-    defn go [i]
-        match (items.get i)
-            Nil
-                false
-            item
-                if (= item key)
-                    true
-                    go (i.+ 1)
-    go 0
+    (input :flags).reduce false (fn [acc item] (or acc (= item key)))
 
-anno bind_decode [(Result TaskFailure a) (Fn [a] (Result TaskFailure Nil))] (Result TaskFailure Nil)
+anno bind_decode [(Result a TaskFailure) (Fn [a] (Result Nil TaskFailure))] (Result Nil TaskFailure)
 defn bind_decode [res cont]
     match res
-        (Err e)
-            Err e
-        val
+        (Error e)
+            Error e
+        (Ok val)
             cont val
 
-anno wrap_task_result [(Result Str Nil)] (Result TaskFailure Nil)
+anno wrap_task_result [TaskResult] (Result Nil TaskFailure)
 defn wrap_task_result [res]
     match res
-        (Err msg)
-            Err (TaskFailure {:kind :runtime :message msg})
-        Nil
-            nil
+        (Error msg)
+            Error (TaskFailure {:kind RuntimeFailure :message msg})
+        (Ok _)
+            Ok Nil
