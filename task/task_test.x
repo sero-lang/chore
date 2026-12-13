@@ -220,16 +220,21 @@ describe "lake/task"
                 eq (r2 :stderr) "error: step exploded\n"
 
     describe "command formatting & task $ macro"
-        test "format_cmd quotes spaces and empty args"
+        test "format_cmd quotes spaces, empty args, and formats pipelines"
             let c (command "go" ["build" "-ldflags" "-s -w" "" "main.go"])
-            eq (format_cmd c) "+ go build -ldflags \"-s -w\" \"\" main.go"
+            let p ((command "printf" ["hi\n"]).pipe (command "wc" ["-l"]))
+            all
+                eq (format_cmd c) "+ go build -ldflags \"-s -w\" \"\" main.go"
+                eq (format_cmd p) "+ printf \"hi\\n\" | wc -l"
 
-        test "task $ maps exit 0 to Ok Nil and non-zero to Error"
+        test "task $ maps exit 0 to Ok Nil, non-zero to Error, and supports | pipelines"
             let ok1 ($ true)
             let err1 ($ false)
+            let piped ($ printf "hello\n" | grep hello)
             all
                 eq ok1 (Ok Nil)
-                eq err1 (Error "command \"false\" exited with status 1")
+                eq err1 (Error "command 'false' exited with status 1")
+                eq piped (Ok Nil)
 
     describe "AST task discovery & loader"
         test "augment_tasks_ast discovers bare and qualified deftask forms and :default"

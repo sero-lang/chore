@@ -260,7 +260,7 @@ defmacro deftask [name ..clauses]
 
     let invoke_body (build_invoke_body steps)
     let name_str (name.name)
-    let meta_sym (Symbol (concat "__task_" name_str))
+    let meta_sym (Symbol ("__task_".concat name_str))
 
     `(let ~meta_sym
         (~make_task ~name_str ~doc_expr [~..arg_specs] [~..kwarg_specs] [~..flag_specs]

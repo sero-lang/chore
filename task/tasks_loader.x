@@ -59,7 +59,7 @@ defn augment_tasks_ast [prog]
             (list (list head (Symbol task_sym) ..body_clauses) ..rest)
                 if (is_deftask_head head)
                     local [name_str (task_sym.name)
-                           meta_sym (Symbol (concat "__task_" name_str))
+                           meta_sym (Symbol ("__task_".concat name_str))
                            next_syms (task_syms.concat (list meta_sym))]
                         if (has_default_clause body_clauses)
                             match def_name

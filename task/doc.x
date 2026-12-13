@@ -6,7 +6,7 @@ defn repeat_spaces [n]
     defn go [rem acc]
         if (rem.<= 0)
             acc
-            go (rem.- 1) (concat acc " ")
+            go (rem.- 1) (acc.concat " ")
     go n ""
 
 anno pad_right [Str Int] Str
@@ -14,7 +14,7 @@ defn pad_right [s width]
     local [diff (width.- (s.count))]
         if (diff.<= 0)
             s
-            concat s (repeat_spaces diff)
+            s.concat (repeat_spaces diff)
 
 anno app_display_name [App] Str
 defn app_display_name [app]
@@ -67,7 +67,7 @@ defn format_list [app]
                 if (suffix.empty?)
                     format "  {}\n" (t :name)
                     format "  {}{}\n" (pad_right (t :name) width) suffix
-            concat acc line
+            acc.concat line
 
 ;; Formats the top-level application help text (--help / -h).
 anno format_help [App] Str
@@ -78,7 +78,7 @@ defn format_help [app]
     let tasks_body (format_list app)
     let tasks_sec (if (tasks_body.empty?) "Tasks:\n  (none)\n\n" (format "Tasks:\n{}\n" tasks_body))
     let globals "Global options:\n  -h, --help    Show help\n  -l, --list    List available tasks\n"
-    concat header usage tasks_sec globals
+    "".join [header usage tasks_sec globals]
 
 anno format_arg_usage [(Vec ArgSpec)] Str
 defn format_arg_usage [arg_specs]
@@ -92,7 +92,7 @@ defn format_arg_usage [arg_specs]
                         format " <{}: {}>" (a :name) (a :type_name)
                     else
                         format " [{}: {}]" (a :name) (a :type_name)
-            concat acc piece
+            acc.concat piece
 
 anno format_desc_suffix [Str Bool (Option Str)] Str
 defn format_desc_suffix [desc required default_doc]
@@ -129,7 +129,7 @@ defn render_rows [rows]
                 if (c3.empty?)
                     format "  {}{}\n" (pad_right c1 col1) c2
                     format "  {}{}{}\n" (pad_right c1 col1) (pad_right c2 col2) c3
-            concat acc line
+            acc.concat line
 
 anno collect_arg_rows [(Vec ArgSpec)] (Vec [Str Str Str])
 defn collect_arg_rows [arg_specs]
@@ -166,4 +166,4 @@ defn format_task_help [app task]
     let args_sec (if ((arg_rows.count).> 0) (format "\nArgs:\n{}" (render_rows arg_rows)) "")
     let opt_rows (collect_option_rows (task :kwargs) (task :flags))
     let opts_sec (if ((opt_rows.count).> 0) (format "\nOptions:\n{}" (render_rows opt_rows)) "")
-    concat title usage args_sec opts_sec
+    "".join [title usage args_sec opts_sec]
