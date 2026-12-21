@@ -1,16 +1,16 @@
 # lake
 
-A `make`-style task runner written in [`lm`](../lisp-poc). Running `lake` executes `./tasks.x` in the current working directory.
+A `make`-style task runner written in [`sero`](../sero). Running `lake` executes `./tasks.sr` in the current working directory.
 
 ## Setup
 
-Build and put `lm` on your `PATH`, then symlink `lake` onto your `PATH`:
+Build and put `sero` on your `PATH`, then symlink `lake` onto your `PATH`:
 
 ```sh
 ln -s /home/user/projects/lake/lake ~/.local/bin/lake
 ```
 
-## Example `tasks.x`
+## Example `tasks.sr`
 
 ```lisp
 import task [deftask $]
@@ -39,5 +39,5 @@ lake            # runs the task marked :default (or prints help if none)
 ## Running `lake`'s own tests
 
 ```sh
-lm test
+sero test
 ```

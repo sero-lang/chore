@@ -12,7 +12,7 @@ defn find_task [ts name]
             None
                 None
             (Some t)
-                if (= (t :name) name)
+                if ((t :name).= name)
                     Some t
                     go (i.+ 1)
     go 0
@@ -72,11 +72,11 @@ defn dispatch [app raw]
                             dispatch_task app t []
         (Some first)
             cond
-                (or (= first "-h") (= first "--help"))
+                (or (first.= "-h") (first.= "--help"))
                     DispatchResult {:code 0 :stdout (format_help app) :stderr ""}
-                (or (= first "-l") (= first "--list"))
+                (or (first.= "-l") (first.= "--list"))
                     DispatchResult {:code 0 :stdout (format_list app) :stderr ""}
-                (= first "help")
+                (first.= "help")
                     match (raw.nth 1)
                         None
                             DispatchResult {:code 0 :stdout (format_help app) :stderr ""}
@@ -110,13 +110,13 @@ defn dispatch [app raw]
 ;; Dispatches process argv (`core/os/args`) against app, prints output, and exits on non-zero status.
 anno run_app [App] Nil
 defn run_app [app]
-    local [res (dispatch app (os/args))]
+    let [res (dispatch app (os/args))]
         if (((res :stdout).empty?).not)
             print (res :stdout)
             Nil
         if (((res :stderr).empty?).not)
             eprint (res :stderr)
             Nil
-        if ((= (res :code) 0).not)
+        if (((res :code).= 0).not)
             os/exit (res :code)
             Nil

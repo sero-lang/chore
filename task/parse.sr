@@ -22,7 +22,7 @@ defn find_kwarg_by_long [specs target]
             (Some spec)
                 match (spec :long)
                     (Some l)
-                        if (= l target)
+                        if (l.= target)
                             Some spec
                             go (i.+ 1)
                     None
@@ -39,7 +39,7 @@ defn find_kwarg_by_short [specs target]
             (Some spec)
                 match (spec :short)
                     (Some s)
-                        if (= s target)
+                        if (s.= target)
                             Some spec
                             go (i.+ 1)
                     None
@@ -56,7 +56,7 @@ defn find_flag_by_long [specs target]
             (Some spec)
                 match (spec :long)
                     (Some l)
-                        if (= l target)
+                        if (l.= target)
                             Some spec
                             go (i.+ 1)
                     None
@@ -73,7 +73,7 @@ defn find_flag_by_short [specs target]
             (Some spec)
                 match (spec :short)
                     (Some s)
-                        if (= s target)
+                        if (s.= target)
                             Some spec
                             go (i.+ 1)
                     None
@@ -87,9 +87,9 @@ defn has_variadic_arg? [specs]
 ;; Parses task-specific argv tokens against task's arg, kwarg, and flag schemas.
 anno parse_task_argv [Task (Vec Str)] (Result ParseOutcome TaskFailure)
 defn parse_task_argv [task raw]
-    let arg_specs (task :args)
-    let kw_specs (task :kwargs)
-    let fl_specs (task :flags)
+    def arg_specs (task :args)
+    def kw_specs (task :kwargs)
+    def fl_specs (task :flags)
 
     anno parse_cluster [Str Int (Vec Str)] (Result (Vec Str) TaskFailure)
     defn parse_cluster [s j acc]
@@ -124,12 +124,12 @@ defn parse_task_argv [task raw]
                 finish pos kw fl
             (Some tok)
                 cond
-                    (= tok "--")
+                    (tok.= "--")
                         finish (pos.concat (raw.drop (i.+ 1))) kw fl
-                    (or (= tok "--help") (= tok "-h"))
+                    (or (tok.= "--help") (tok.= "-h"))
                         Ok HelpRequested
                     (tok.starts_with? "--")
-                        local [long_rest (tok.trim_prefix "--")]
+                        let [long_rest (tok.trim_prefix "--")]
                             match (long_rest.split_once "=")
                                 None
                                     match (find_flag_by_long fl_specs long_rest)
@@ -155,13 +155,13 @@ defn parse_task_argv [task raw]
                                                     Error (usage_failure (format "flag --{} does not take a value" k))
                                         (Some spec)
                                             step (i.+ 1) pos (kw.conj [(spec :name) v]) fl
-                    (and (tok.starts_with? "-") ((= tok "-").not))
-                        local [short_rest (tok.trim_prefix "-")]
+                    (and (tok.starts_with? "-") ((tok.= "-").not))
+                        let [short_rest (tok.trim_prefix "-")]
                             if (starts_with_digit? short_rest)
                                 step (i.+ 1) (pos.conj tok) kw fl
                                 match (short_rest.split_once "=")
                                     None
-                                        if (= (short_rest.count) 1)
+                                        if ((short_rest.count).= 1)
                                             match (find_flag_by_short fl_specs short_rest)
                                                 None
                                                     match (find_kwarg_by_short kw_specs short_rest)
@@ -201,13 +201,13 @@ anno lookup_kwarg_last [(Vec [Str Str]) Str] (Option Str)
 defn lookup_kwarg_last [items key]
     items.reduce None
         fn [acc [k v]]
-            if (= k key)
+            if (k.= key)
                 Some v
                 acc
 
 anno lookup_kwarg_all [(Vec [Str Str]) Str] (Vec Str)
 defn lookup_kwarg_all [items key]
-    (items.filter (fn [[k _]] (= k key))).map (fn [[_ v]] v)
+    (items.filter (fn [[k _]] (k.= key))).map (fn [[_ v]] v)
 
 anno parse_int_vec [(Vec Str) Str] (Result (Vec Int) TaskFailure)
 defn parse_int_vec [xs label]
@@ -346,7 +346,7 @@ defn kwarg_vec_int [input key label]
 
 anno flag_bool [ParsedInput Str] Bool
 defn flag_bool [input key]
-    (input :flags).reduce false (fn [acc item] (or acc (= item key)))
+    (input :flags).reduce false (fn [acc item] (or acc (item.= key)))
 
 anno bind_decode [(Result a TaskFailure) (Fn [a] (Result Nil TaskFailure))] (Result Nil TaskFailure)
 defn bind_decode [res cont]

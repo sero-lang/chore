@@ -7,7 +7,7 @@ import task [deftask $ make_app dispatch format_help format_list format_task_hel
 ; Shared helper function (tasks call normal functions rather than each other)
 anno greet_helper [Str Int Bool] (Result Nil Str)
 defn greet_helper [who _times _loud]
-    if (= who "bad")
+    if (who.= "bad")
         Error "refusing to greet bad"
         Ok Nil
 
@@ -61,11 +61,11 @@ deftask verify_values
     :kwarg tag (Option Str) {:long "tag" :desc "Tag"}
     :kwarg nums (Vec Int) {:long "num" :short "N" :desc "Nums"}
     :flag dry_run {:long "dry-run" :short "d" :desc "Dry run"}
-    let ok_env (= env "prod")
-    let ok_rest (= rest ["api" "web"])
-    let ok_port (= port 9000)
-    let ok_tag (= tag (Some "v2"))
-    let ok_nums (= nums [(0.- 1) 42])
+    def ok_env (env.= "prod")
+    def ok_rest (rest.= ["api" "web"])
+    def ok_port (port.= 9000)
+    def ok_tag (tag.= (Some "v2"))
+    def ok_nums (nums.= [(0.- 1) 42])
     if ok_env
         if ok_rest
             if ok_port
@@ -80,20 +80,20 @@ deftask verify_values
             Error (format "rest mismatch: {}" rest)
         Error (format "env mismatch: {}" env)
 
-let sample_app
+def sample_app
     make_app "lake" "Sample project tasks" (Some "default_task")
         , [__task_greet __task_deploy __task_math_task __task_empty_body __task_fail_step __task_default_task __task_verify_values]
 
-let no_default_app
+def no_default_app
     make_app "lake" "No default app" None [__task_greet]
 
 describe "lake/task"
     describe "auto-documentation (--help, --list, help <task>, <task> --help)"
         test "--help and -h and bare help print app overview and task list"
-            let r1 (dispatch sample_app ["--help"])
-            let r2 (dispatch sample_app ["-h"])
-            let r3 (dispatch sample_app ["help"])
-            let expected (format_help sample_app)
+            def r1 (dispatch sample_app ["--help"])
+            def r2 (dispatch sample_app ["-h"])
+            def r3 (dispatch sample_app ["help"])
+            def expected (format_help sample_app)
             all
                 eq (r1 :code) 0
                 eq (r1 :stdout) expected
@@ -106,8 +106,8 @@ describe "lake/task"
                 ok ((r1 :stdout).includes? "Default task calling shared helper (default)")
 
         test "--list and -l print aligned task list"
-            let r1 (dispatch sample_app ["--list"])
-            let r2 (dispatch sample_app ["-l"])
+            def r1 (dispatch sample_app ["--list"])
+            def r2 (dispatch sample_app ["-l"])
             all
                 eq (r1 :code) 0
                 eq (r1 :stdout) (format_list sample_app)
@@ -116,10 +116,10 @@ describe "lake/task"
                 ok ((r1 :stdout).includes? "deploy")
 
         test "help <task> and <task> --help document arg, kwarg, and flag types and defaults"
-            let r1 (dispatch sample_app ["help" "deploy"])
-            let r2 (dispatch sample_app ["deploy" "--help"])
-            let r3 (dispatch sample_app ["deploy" "-h"])
-            let out (r1 :stdout)
+            def r1 (dispatch sample_app ["help" "deploy"])
+            def r2 (dispatch sample_app ["deploy" "--help"])
+            def r3 (dispatch sample_app ["deploy" "-h"])
+            def out (r1 :stdout)
             all
                 eq (r1 :code) 0
                 eq (r1 :stderr) ""
@@ -141,8 +141,8 @@ describe "lake/task"
                 ok (out.includes? "Dry run mode (default: false)")
 
         test "no-arg invocation runs :default when set, or prints help when unset"
-            let r_def (dispatch sample_app [])
-            let r_no_def (dispatch no_default_app [])
+            def r_def (dispatch sample_app [])
+            def r_no_def (dispatch no_default_app [])
             all
                 eq (r_def :code) 0
                 eq (r_def :stdout) ""
@@ -152,10 +152,10 @@ describe "lake/task"
 
     describe "schema-aware CLI parsing"
         test "boolean flag before positional arg does not consume positional"
-            let r1 (dispatch sample_app ["greet" "--loud" "alice"])
-            let r2 (dispatch sample_app ["greet" "-l" "alice" "-n" "3"])
-            let r3 (dispatch sample_app ["greet" "alice" "--times=4"])
-            let r4 (dispatch sample_app ["empty_body"])
+            def r1 (dispatch sample_app ["greet" "--loud" "alice"])
+            def r2 (dispatch sample_app ["greet" "-l" "alice" "-n" "3"])
+            def r3 (dispatch sample_app ["greet" "alice" "--times=4"])
+            def r4 (dispatch sample_app ["empty_body"])
             all
                 eq (r1 :code) 0
                 eq (r2 :code) 0
@@ -163,11 +163,11 @@ describe "lake/task"
                 eq (r4 :code) 0
 
         test "supports short flag clusters, repeatable kwargs, optional Options, variadics, and --"
-            let r1 (dispatch sample_app ["deploy" "-dv" "--token" "tok" "--label" "a" "-L=b" "prod" "api" "web"])
-            let r2 (dispatch sample_app ["deploy" "--token=tok" "--" "--not-a-flag"])
-            let r3 (dispatch sample_app ["math_task" "-5" "42" "--num" "-1" "--num=9"])
-            let r4 (dispatch sample_app ["math_task"])
-            let r5 (dispatch sample_app ["verify_values" "-d" "--port" "1111" "-p" "9000" "--tag=v2" "--num" "-1" "-N=42" "prod" "api" "web"])
+            def r1 (dispatch sample_app ["deploy" "-dv" "--token" "tok" "--label" "a" "-L=b" "prod" "api" "web"])
+            def r2 (dispatch sample_app ["deploy" "--token=tok" "--" "--not-a-flag"])
+            def r3 (dispatch sample_app ["math_task" "-5" "42" "--num" "-1" "--num=9"])
+            def r4 (dispatch sample_app ["math_task"])
+            def r5 (dispatch sample_app ["verify_values" "-d" "--port" "1111" "-p" "9000" "--tag=v2" "--num" "-1" "-N=42" "prod" "api" "web"])
             all
                 eq (r1 :code) 0
                 eq (r2 :code) 0
@@ -178,16 +178,16 @@ describe "lake/task"
 
     describe "strict validation & runtime error propagation"
         test "rejects unknown tasks, unknown options, bad types, missing args, and extra positionals with exit 2"
-            let u_task (dispatch sample_app ["nope"])
-            let u_global (dispatch sample_app ["--wat"])
-            let u_opt (dispatch sample_app ["greet" "alice" "--unknown"])
-            let fl_val (dispatch sample_app ["greet" "alice" "--loud=yes"])
-            let kw_miss_val (dispatch sample_app ["greet" "alice" "--times"])
-            let kw_cluster (dispatch sample_app ["deploy" "-dp" "9000" "--token" "t" "prod"])
-            let miss_arg (dispatch sample_app ["greet"])
-            let miss_kw (dispatch sample_app ["deploy" "prod"])
-            let bad_int (dispatch sample_app ["greet" "alice" "--times" "abc"])
-            let extra_arg (dispatch sample_app ["greet" "alice" "extra"])
+            def u_task (dispatch sample_app ["nope"])
+            def u_global (dispatch sample_app ["--wat"])
+            def u_opt (dispatch sample_app ["greet" "alice" "--unknown"])
+            def fl_val (dispatch sample_app ["greet" "alice" "--loud=yes"])
+            def kw_miss_val (dispatch sample_app ["greet" "alice" "--times"])
+            def kw_cluster (dispatch sample_app ["deploy" "-dp" "9000" "--token" "t" "prod"])
+            def miss_arg (dispatch sample_app ["greet"])
+            def miss_kw (dispatch sample_app ["deploy" "prod"])
+            def bad_int (dispatch sample_app ["greet" "alice" "--times" "abc"])
+            def extra_arg (dispatch sample_app ["greet" "alice" "extra"])
             all
                 eq (u_task :code) 2
                 ok ((u_task :stderr).includes? "unknown task: nope")
@@ -211,8 +211,8 @@ describe "lake/task"
                 ok ((extra_arg :stderr).includes? "unexpected argument: extra")
 
         test "runtime Error exits with code 1 without printing usage"
-            let r1 (dispatch sample_app ["greet" "bad"])
-            let r2 (dispatch sample_app ["fail_step"])
+            def r1 (dispatch sample_app ["greet" "bad"])
+            def r2 (dispatch sample_app ["fail_step"])
             all
                 eq (r1 :code) 1
                 eq (r1 :stderr) "error: refusing to greet bad\n"
@@ -221,16 +221,16 @@ describe "lake/task"
 
     describe "command formatting & task $ macro"
         test "format_cmd quotes spaces, empty args, and formats pipelines"
-            let c (command "go" ["build" "-ldflags" "-s -w" "" "main.go"])
-            let p ((command "printf" ["hi\n"]).pipe (command "wc" ["-l"]))
+            def c (command "go" ["build" "-ldflags" "-s -w" "" "main.go"])
+            def p ((command "printf" ["hi\n"]).pipe (command "wc" ["-l"]))
             all
                 eq (format_cmd c) "+ go build -ldflags \"-s -w\" \"\" main.go"
                 eq (format_cmd p) "+ printf \"hi\\n\" | wc -l"
 
         test "task $ maps exit 0 to Ok Nil, non-zero to Error, and supports | pipelines"
-            let ok1 ($ true)
-            let err1 ($ false)
-            let piped ($ printf "hello\n" | grep hello)
+            def ok1 ($ true)
+            def err1 ($ false)
+            def piped ($ printf "hello\n" | grep hello)
             all
                 eq ok1 (Ok Nil)
                 eq err1 (Error "command 'false' exited with status 1")
@@ -238,7 +238,7 @@ describe "lake/task"
 
     describe "AST task discovery & loader"
         test "augment_tasks_ast discovers bare and qualified deftask forms and :default"
-            let src "deftask a\n    :doc \"A\"\n    Ok Nil\n\ntask/deftask b\n    :default\n    Ok Nil\n"
+            def src "deftask a\n    :doc \"A\"\n    Ok Nil\n\ntask/deftask b\n    :default\n    Ok Nil\n"
             match (parse src)
                 (Error _)
                     ok false
@@ -247,14 +247,14 @@ describe "lake/task"
                         (Error _)
                             ok false
                         (Ok ast_prog)
-                            let text (ast_prog.to_str)
+                            def text (ast_prog.to_str)
                             all
                                 ok (text.includes? "__task_a")
                                 ok (text.includes? "__task_b")
                                 ok (text.includes? "__lake_task/make_app lake  ( Some b ) [ __task_a __task_b ]")
 
         test "augment_tasks_ast emits None when no :default task is marked"
-            let src "deftask only\n    Ok Nil\n"
+            def src "deftask only\n    Ok Nil\n"
             match (parse src)
                 (Error _)
                     ok false
@@ -266,7 +266,7 @@ describe "lake/task"
                             ok ((ast_prog.to_str).includes? "__lake_task/make_app lake  None [ __task_only ]")
 
         test "augment_tasks_ast rejects duplicate :default markers"
-            let src "deftask a\n    :default\n    Ok Nil\n\ndeftask b\n    :default\n    Ok Nil\n"
+            def src "deftask a\n    :default\n    Ok Nil\n\ndeftask b\n    :default\n    Ok Nil\n"
             match (parse src)
                 (Error _)
                     ok false
@@ -278,8 +278,8 @@ describe "lake/task"
                             ok (msg.includes? "multiple tasks marked :default (a and b)")
 
         test "load_tasks_ast reports missing file cleanly"
-            match (load_tasks_ast "__missing_tasks_99999.x")
+            match (load_tasks_ast "__missing_tasks_99999.sr")
                 (Ok _)
                     ok false
                 (Error msg)
-                    eq msg "lake: __missing_tasks_99999.x not found in current directory"
+                    eq msg "lake: __missing_tasks_99999.sr not found in current directory"

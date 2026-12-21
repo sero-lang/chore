@@ -1,5 +1,5 @@
-#!/usr/bin/env lm
+#!/usr/bin/env sero
 
 import task __lake_task
 
-__lake_task/load_and_run "tasks.x"
+__lake_task/load_and_run "tasks.sr"

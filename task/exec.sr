@@ -7,7 +7,7 @@ import core/io [eprintln]
 anno format_cmd_token [Str] Str
 defn format_cmd_token [s]
     if (or (s.empty?) (or (s.includes? " ") (or (s.includes? "\t") (s.includes? "\n"))))
-        local [esc (((s.replace "\"" "\\\"").replace "\n" "\\n").replace "\t" "\\t")]
+        let [esc (((s.replace "\"" "\\\"").replace "\n" "\\n").replace "\t" "\\t")]
             format "\"{}\"" esc
         s
 
@@ -19,7 +19,7 @@ defn format_cmd_stage [c]
 
 anno format_cmd_chain [Command] Str
 defn format_cmd_chain [c]
-    let stage (format_cmd_stage c)
+    def stage (format_cmd_stage c)
     match (c :stdin)
         (FromPipe up)
             format "{} | {}" (format_cmd_chain up) stage
@@ -42,5 +42,5 @@ defn run_echoed [c]
 ;; Bare words become literal argv tokens; `~expr` interpolates via ToStr; `~..expr` splices a `(Vec Str)`.
 ;; Returns `(Result Nil Str)` (`Ok Nil` on exit 0, `Error msg` on failure).
 defmacro $ [..tokens]
-    local [cmd_ast (build_cmd_ast tokens)]
+    let [cmd_ast (build_cmd_ast tokens)]
         `(~run_echoed ~cmd_ast)

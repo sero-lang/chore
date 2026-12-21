@@ -7,8 +7,8 @@ anno is_deftask_head [Expr] Bool
 defn is_deftask_head [node]
     match node
         (Symbol s)
-            local [n (s.name)]
-                or (= n "deftask") (n.ends_with? "/deftask")
+            let [n (s.name)]
+                or (n.= "deftask") (n.ends_with? "/deftask")
         _
             false
 
@@ -16,7 +16,7 @@ anno is_meta_tag [Expr] Bool
 defn is_meta_tag [node]
     match node
         (Keyword k)
-            or (= k :doc) (or (= k :default) (or (= k :arg) (or (= k :kwarg) (= k :flag))))
+            or (k.= :doc) (or (k.= :default) (or (k.= :arg) (or (k.= :kwarg) (k.= :flag))))
         _
             false
 
@@ -40,7 +40,7 @@ defn has_default_clause [clauses]
         _
             false
 
-;; Scans a parsed tasks.x `(do ...)` AST for `deftask` forms and appends a
+;; Scans a parsed tasks.sr `(do ...)` AST for `deftask` forms and appends a
 ;; `__lake_task/run_app` dispatch call wiring all discovered tasks and any `:default`.
 anno augment_tasks_ast [(List Expr)] (Result (List Expr) Str)
 defn augment_tasks_ast [prog]
@@ -48,19 +48,19 @@ defn augment_tasks_ast [prog]
     defn scan [forms task_syms def_name]
         match forms
             (list)
-                let def_ast
+                def def_ast
                     match def_name
                         None
                             'None
                         (Some name)
                             `(Some ~name)
-                let dispatch_form `(__lake_task/run_app (__lake_task/make_app "lake" "" ~def_ast [~..task_syms]))
+                def dispatch_form `(__lake_task/run_app (__lake_task/make_app "lake" "" ~def_ast [~..task_syms]))
                 Ok (prog.concat (list dispatch_form))
             (list (list head (Symbol task_sym) ..body_clauses) ..rest)
                 if (is_deftask_head head)
-                    local [name_str (task_sym.name)
-                           meta_sym (Symbol ("__task_".concat name_str))
-                           next_syms (task_syms.concat (list meta_sym))]
+                    let [name_str (task_sym.name)
+                         meta_sym (Symbol ("__task_".concat name_str))
+                         next_syms (task_syms.concat (list meta_sym))]
                         if (has_default_clause body_clauses)
                             match def_name
                                 None
@@ -80,8 +80,8 @@ defn load_tasks_ast [path]
     if ((exists? path).not)
         Error (format "lake: {} not found in current directory" path)
         match (read_file path)
-            (Error msg)
-                Error (format "lake: cannot read {}: {}" path msg)
+            (Error e)
+                Error (format "lake: cannot read {}: {}" path (e.message))
             (Ok src)
                 match (parse src)
                     (Error msg)
@@ -99,8 +99,12 @@ defn fail_and_exit [msg]
 ;; Reads, parses, and augments path during Phase 1 macro expansion, returning the
 ;; full `(do ...)` program AST directly (or a `fail_and_exit` call on error).
 defmacro load_and_run [path]
-    match (load_tasks_ast path)
-        (Ok ast_prog)
-            ast_prog
-        (Error msg)
-            `(~fail_and_exit ~msg)
+    match path
+        (Str path_str)
+            match (load_tasks_ast path_str)
+                (Ok ast_prog)
+                    ast_prog
+                (Error msg)
+                    `(~fail_and_exit ~msg)
+        _
+            `(~fail_and_exit "lake: load_and_run expects a string path")
