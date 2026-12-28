@@ -1,4 +1,4 @@
-; Echoed, streaming command execution (`$`) for lake tasks.
+; Echoed, streaming command execution (`$`) for chores.
 ; Wraps core/cmd's streaming `.exec` to print `+ <cmd...>` to stderr and return `(Result Nil Str)`.
 
 import core/cmd [Command FromPipe ExecError build_cmd_ast]

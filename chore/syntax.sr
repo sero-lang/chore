@@ -1,11 +1,11 @@
-; Ergonomic function-style `deftask` macro for lake task files.
+; Ergonomic function-style `defchore` macro for chores.sr files.
 
-;; Defines a typed CLI task bound to both a callable top-level `defn <name>` and
-;; task metadata `__task_<name>`.
+;; Defines a typed CLI chore bound to both a callable top-level `defn <name>` and
+;; chore metadata `__chore_<name>`.
 ;;
 ;; Syntax:
-;;   ;; Task description (captured via `&doc`)
-;;   deftask <name> [
+;;   ;; Chore description (captured via `&doc`)
+;;   defchore <name> [
 ;;       [arg Str {:desc "..." :default "..."}]
 ;;       [opt Int {:long "opt" :short "o" :desc "..." :default 1}]
 ;;       [flag Bool {:short "f" :desc "..."}]]
@@ -17,7 +17,7 @@
 ;;   when `:long` or `:short` is present, and positional arguments otherwise.
 ;; - Named options and flags always expose both `--long` and `-short`, defaulting to
 ;;   kebab-case of `name` (`_` -> `-`) and the first character of `name`.
-defmacro deftask [name params ..body]
+defmacro defchore [name params ..body]
     anno lookup_entry [(List [Keyword Expr]) Keyword] (Option Expr)
     defn lookup_entry [entries target]
         match entries
@@ -247,18 +247,18 @@ defmacro deftask [name params ..body]
                 s.name
             _
                 name.to_str
-    def meta_sym (Symbol ("__task_".concat name_str))
+    def meta_sym (Symbol ("__chore_".concat name_str))
 
     def parsed_res
         match params
             (Vec param_vec)
                 parse_params (param_vec.to_list) 0 [] [] [] [] [] []
             _
-                Error "deftask expects a parameter vector [...]"
+                Error "defchore expects a parameter vector [...]"
 
     match parsed_res
         (Error err_msg)
-            `(def ~meta_sym (~make_invalid_task ~name_str ~doc_str ~err_msg))
+            `(def ~meta_sym (~make_invalid_chore ~name_str ~doc_str ~err_msg))
         (Ok parsed)
             def param_syms ((:param_syms parsed).to_list)
             def param_types ((:param_types parsed).to_list)
@@ -272,7 +272,7 @@ defmacro deftask [name params ..body]
                     body
 
             def val_syms (steps.map (fn [s] (:val_sym s)))
-            def inner_call `(~wrap_task_result (~name ~..val_syms))
+            def inner_call `(~wrap_chore_result (~name ~..val_syms))
 
             anno build_invoke_body [(List {:mode Keyword :val_sym Symbol :expr Expr})] Expr
             defn build_invoke_body [st]
@@ -290,9 +290,9 @@ defmacro deftask [name params ..body]
             def invoke_body (build_invoke_body steps)
 
             `(do
-                (anno ~name [~..param_types] ~TaskResult)
+                (anno ~name [~..param_types] ~ChoreResult)
                 (defn ~name [~..param_syms] ~..final_body)
                 (def ~meta_sym
-                    (~make_task ~name_str ~doc_str [~..arg_specs] [~..kwarg_specs] [~..flag_specs]
+                    (~make_chore ~name_str ~doc_str [~..arg_specs] [~..kwarg_specs] [~..flag_specs]
                         (fn [~in_sym]
                             ~invoke_body))))

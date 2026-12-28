@@ -1,8 +1,8 @@
-; Schema validation, CLI argv parser, and typed parameter decoders for lake.
+; Schema validation, CLI argv parser, and typed parameter decoders for chore.
 
-anno usage_failure [Str] TaskFailure
+anno usage_failure [Str] ChoreFailure
 defn usage_failure [msg]
-    TaskFailure {:kind UsageFailure :message msg}
+    ChoreFailure {:kind UsageFailure :message msg}
 
 anno starts_with_digit? [Str] Bool
 defn starts_with_digit? [s]
@@ -71,7 +71,7 @@ defn has_variadic_arg? [specs]
 ; --- Schema validation ---
 
 anno check_variadic_position [Str (Vec ArgSpec)] (Result Nil Str)
-defn check_variadic_position [task_name arg_specs]
+defn check_variadic_position [chore_name arg_specs]
     def n (arg_specs.count)
     anno go [Int] (Result Nil Str)
     defn go [i]
@@ -80,12 +80,12 @@ defn check_variadic_position [task_name arg_specs]
                 Ok Nil
             (Some spec)
                 if (and (:variadic spec) (i.< (n.- 1)))
-                    Error (format "task '{}': variadic argument '{}' must be the last positional argument" task_name (:name spec))
+                    Error (format "chore '{}': variadic argument '{}' must be the last positional argument" chore_name (:name spec))
                     go (i.+ 1)
     go 0
 
 anno check_option_flags [Str (Vec [Str Str Str])] (Result Nil Str)
-defn check_option_flags [task_name entries]
+defn check_option_flags [chore_name entries]
     anno go [Int (Map Str Str) (Map Str Str)] (Result Nil Str)
     defn go [i seen_longs seen_shorts]
         match (entries.nth i)
@@ -94,69 +94,69 @@ defn check_option_flags [task_name entries]
             (Some [p_name long_name short_name])
                 cond
                     (or (long_name.empty?) (long_name.starts_with? "-"))
-                        Error (format "task '{}': invalid long flag '{}' on '{}'" task_name long_name p_name)
+                        Error (format "chore '{}': invalid long flag '{}' on '{}'" chore_name long_name p_name)
                     (long_name.= "help")
-                        Error (format "task '{}': long flag '--help' on '{}' conflicts with built-in help flag" task_name p_name)
+                        Error (format "chore '{}': long flag '--help' on '{}' conflicts with built-in help flag" chore_name p_name)
                     ((seen_longs.get long_name).some?)
                         let [prev ((seen_longs.get long_name).unwrap_or "")]
-                            Error (format "task '{}': duplicate long flag '--{}' (used by '{}' and '{}')" task_name long_name prev p_name)
+                            Error (format "chore '{}': duplicate long flag '--{}' (used by '{}' and '{}')" chore_name long_name prev p_name)
                     (or (((short_name.count).= 1).not) (short_name.= "-"))
-                        Error (format "task '{}': short flag '{}' on '{}' must be a single character" task_name short_name p_name)
+                        Error (format "chore '{}': short flag '{}' on '{}' must be a single character" chore_name short_name p_name)
                     (short_name.= "h")
-                        Error (format "task '{}': short flag '-h' on '{}' conflicts with built-in help flag" task_name p_name)
+                        Error (format "chore '{}': short flag '-h' on '{}' conflicts with built-in help flag" chore_name p_name)
                     ((seen_shorts.get short_name).some?)
                         let [prev ((seen_shorts.get short_name).unwrap_or "")]
-                            Error (format "task '{}': duplicate short flag '-{}' (used by '{}' and '{}')" task_name short_name prev p_name)
+                            Error (format "chore '{}': duplicate short flag '-{}' (used by '{}' and '{}')" chore_name short_name prev p_name)
                     else
                         go (i.+ 1) (seen_longs.assoc long_name p_name) (seen_shorts.assoc short_name p_name)
     go 0 ((Map Str Str).empty) ((Map Str Str).empty)
 
-;; Validates a task's CLI schema (macro errors, variadic arg ordering, and short/long flag collisions).
-anno validate_task [Task] (Result Nil Str)
-defn validate_task [task]
-    def task_name (:name task)
-    match (:schema_error task)
+;; Validates a chore's CLI schema (macro errors, variadic arg ordering, and short/long flag collisions).
+anno validate_chore [Chore] (Result Nil Str)
+defn validate_chore [c]
+    def chore_name (:name c)
+    match (:schema_error c)
         (Some msg)
-            Error (format "task '{}': {}" task_name msg)
+            Error (format "chore '{}': {}" chore_name msg)
         None
-            match (check_variadic_position task_name (:args task))
+            match (check_variadic_position chore_name (:args c))
                 (Error msg)
                     Error msg
                 (Ok _)
-                    def kw_entries ((:kwargs task).map (fn [k] [(:name k) (:long k) (:short k)]))
-                    def fl_entries ((:flags task).map (fn [f] [(:name f) (:long f) (:short f)]))
-                    check_option_flags task_name (kw_entries.concat fl_entries)
+                    def kw_entries ((:kwargs c).map (fn [k] [(:name k) (:long k) (:short k)]))
+                    def fl_entries ((:flags c).map (fn [f] [(:name f) (:long f) (:short f)]))
+                    check_option_flags chore_name (kw_entries.concat fl_entries)
 
-;; Validates every task registered in app (including duplicate task names and flag collisions).
+;; Validates every chore registered in app (including duplicate chore names and flag collisions).
 anno validate_app [App] (Result Nil Str)
 defn validate_app [app]
-    def ts (:tasks app)
+    def cs (:chores app)
     anno go [Int (Map Str Bool)] (Result Nil Str)
-    defn go [i seen_tasks]
-        match (ts.nth i)
+    defn go [i seen_chores]
+        match (cs.nth i)
             None
                 Ok Nil
-            (Some t)
-                def tname (:name t)
-                if (seen_tasks.has? tname)
-                    Error (format "duplicate task name '{}'" tname)
-                    match (validate_task t)
+            (Some c)
+                def cname (:name c)
+                if (seen_chores.has? cname)
+                    Error (format "duplicate chore name '{}'" cname)
+                    match (validate_chore c)
                         (Error msg)
                             Error msg
                         (Ok _)
-                            go (i.+ 1) (seen_tasks.assoc tname true)
+                            go (i.+ 1) (seen_chores.assoc cname true)
     go 0 ((Map Str Bool).empty)
 
 ; --- Schema-aware CLI argv parser ---
 
-;; Parses task-specific argv tokens against task's arg, kwarg, and flag schemas.
-anno parse_task_argv [Task (Vec Str)] (Result ParseOutcome TaskFailure)
-defn parse_task_argv [task raw]
-    def arg_specs (:args task)
-    def kw_specs (:kwargs task)
-    def fl_specs (:flags task)
+;; Parses chore-specific argv tokens against c's arg, kwarg, and flag schemas.
+anno parse_chore_argv [Chore (Vec Str)] (Result ParseOutcome ChoreFailure)
+defn parse_chore_argv [c raw]
+    def arg_specs (:args c)
+    def kw_specs (:kwargs c)
+    def fl_specs (:flags c)
 
-    anno parse_cluster [Str Int (Vec Str)] (Result (Vec Str) TaskFailure)
+    anno parse_cluster [Str Int (Vec Str)] (Result (Vec Str) ChoreFailure)
     defn parse_cluster [s j acc]
         match (s.subs j (j.+ 1))
             None
@@ -172,7 +172,7 @@ defn parse_task_argv [task raw]
                     (Some spec)
                         parse_cluster s (j.+ 1) (acc.conj (:name spec))
 
-    anno finish [(Vec Str) (Vec [Str Str]) (Vec Str)] (Result ParseOutcome TaskFailure)
+    anno finish [(Vec Str) (Vec [Str Str]) (Vec Str)] (Result ParseOutcome ChoreFailure)
     defn finish [pos kw fl]
         if (and ((has_variadic_arg? arg_specs).not) ((pos.count).> (arg_specs.count)))
             match (pos.nth (arg_specs.count))
@@ -182,7 +182,7 @@ defn parse_task_argv [task raw]
                     Error (usage_failure (format "unexpected argument: {}" extra))
             Ok (Parsed (ParsedInput {:args pos :kwargs kw :flags fl}))
 
-    anno step [Int (Vec Str) (Vec [Str Str]) (Vec Str)] (Result ParseOutcome TaskFailure)
+    anno step [Int (Vec Str) (Vec [Str Str]) (Vec Str)] (Result ParseOutcome ChoreFailure)
     defn step [i pos kw fl]
         match (raw.nth i)
             None
@@ -274,9 +274,9 @@ anno lookup_kwarg_all [(Vec [Str Str]) Str] (Vec Str)
 defn lookup_kwarg_all [items key]
     (items.filter (fn [[k _]] (k.= key))).map (fn [[_ v]] v)
 
-anno parse_int_vec [(Vec Str) Str] (Result (Vec Int) TaskFailure)
+anno parse_int_vec [(Vec Str) Str] (Result (Vec Int) ChoreFailure)
 defn parse_int_vec [xs label]
-    anno go [Int (Vec Int)] (Result (Vec Int) TaskFailure)
+    anno go [Int (Vec Int)] (Result (Vec Int) ChoreFailure)
     defn go [i acc]
         match (xs.nth i)
             None
@@ -289,7 +289,7 @@ defn parse_int_vec [xs label]
                         go (i.+ 1) (acc.conj n)
     go 0 []
 
-anno arg_str [ParsedInput Int Str] (Result Str TaskFailure)
+anno arg_str [ParsedInput Int Str] (Result Str ChoreFailure)
 defn arg_str [input idx name]
     match ((:args input).nth idx)
         None
@@ -297,11 +297,11 @@ defn arg_str [input idx name]
         (Some v)
             Ok v
 
-anno arg_str_default [ParsedInput Int Str Str] (Result Str TaskFailure)
+anno arg_str_default [ParsedInput Int Str Str] (Result Str ChoreFailure)
 defn arg_str_default [input idx _ def_val]
     Ok (((:args input).nth idx).unwrap_or def_val)
 
-anno arg_int [ParsedInput Int Str] (Result Int TaskFailure)
+anno arg_int [ParsedInput Int Str] (Result Int ChoreFailure)
 defn arg_int [input idx name]
     match ((:args input).nth idx)
         None
@@ -313,7 +313,7 @@ defn arg_int [input idx name]
                 (Some n)
                     Ok n
 
-anno arg_int_default [ParsedInput Int Str Int] (Result Int TaskFailure)
+anno arg_int_default [ParsedInput Int Str Int] (Result Int ChoreFailure)
 defn arg_int_default [input idx name def_val]
     match ((:args input).nth idx)
         None
@@ -325,11 +325,11 @@ defn arg_int_default [input idx name def_val]
                 (Some n)
                     Ok n
 
-anno arg_option_str [ParsedInput Int] (Result (Option Str) TaskFailure)
+anno arg_option_str [ParsedInput Int] (Result (Option Str) ChoreFailure)
 defn arg_option_str [input idx]
     Ok ((:args input).nth idx)
 
-anno arg_option_int [ParsedInput Int Str] (Result (Option Int) TaskFailure)
+anno arg_option_int [ParsedInput Int Str] (Result (Option Int) ChoreFailure)
 defn arg_option_int [input idx name]
     match ((:args input).nth idx)
         None
@@ -341,15 +341,15 @@ defn arg_option_int [input idx name]
                 (Some n)
                     Ok (Some n)
 
-anno arg_vec_str [ParsedInput Int] (Result (Vec Str) TaskFailure)
+anno arg_vec_str [ParsedInput Int] (Result (Vec Str) ChoreFailure)
 defn arg_vec_str [input idx]
     Ok ((:args input).drop idx)
 
-anno arg_vec_int [ParsedInput Int Str] (Result (Vec Int) TaskFailure)
+anno arg_vec_int [ParsedInput Int Str] (Result (Vec Int) ChoreFailure)
 defn arg_vec_int [input idx name]
     parse_int_vec ((:args input).drop idx) (format "<{}>" name)
 
-anno kwarg_str [ParsedInput Str Str] (Result Str TaskFailure)
+anno kwarg_str [ParsedInput Str Str] (Result Str ChoreFailure)
 defn kwarg_str [input key label]
     match (lookup_kwarg_last (:kwargs input) key)
         None
@@ -357,11 +357,11 @@ defn kwarg_str [input key label]
         (Some v)
             Ok v
 
-anno kwarg_str_default [ParsedInput Str Str] (Result Str TaskFailure)
+anno kwarg_str_default [ParsedInput Str Str] (Result Str ChoreFailure)
 defn kwarg_str_default [input key def_val]
     Ok ((lookup_kwarg_last (:kwargs input) key).unwrap_or def_val)
 
-anno kwarg_int [ParsedInput Str Str] (Result Int TaskFailure)
+anno kwarg_int [ParsedInput Str Str] (Result Int ChoreFailure)
 defn kwarg_int [input key label]
     match (lookup_kwarg_last (:kwargs input) key)
         None
@@ -373,7 +373,7 @@ defn kwarg_int [input key label]
                 (Some n)
                     Ok n
 
-anno kwarg_int_default [ParsedInput Str Str Int] (Result Int TaskFailure)
+anno kwarg_int_default [ParsedInput Str Str Int] (Result Int ChoreFailure)
 defn kwarg_int_default [input key label def_val]
     match (lookup_kwarg_last (:kwargs input) key)
         None
@@ -385,11 +385,11 @@ defn kwarg_int_default [input key label def_val]
                 (Some n)
                     Ok n
 
-anno kwarg_option_str [ParsedInput Str] (Result (Option Str) TaskFailure)
+anno kwarg_option_str [ParsedInput Str] (Result (Option Str) ChoreFailure)
 defn kwarg_option_str [input key]
     Ok (lookup_kwarg_last (:kwargs input) key)
 
-anno kwarg_option_int [ParsedInput Str Str] (Result (Option Int) TaskFailure)
+anno kwarg_option_int [ParsedInput Str Str] (Result (Option Int) ChoreFailure)
 defn kwarg_option_int [input key label]
     match (lookup_kwarg_last (:kwargs input) key)
         None
@@ -401,11 +401,11 @@ defn kwarg_option_int [input key label]
                 (Some n)
                     Ok (Some n)
 
-anno kwarg_vec_str [ParsedInput Str] (Result (Vec Str) TaskFailure)
+anno kwarg_vec_str [ParsedInput Str] (Result (Vec Str) ChoreFailure)
 defn kwarg_vec_str [input key]
     Ok (lookup_kwarg_all (:kwargs input) key)
 
-anno kwarg_vec_int [ParsedInput Str Str] (Result (Vec Int) TaskFailure)
+anno kwarg_vec_int [ParsedInput Str Str] (Result (Vec Int) ChoreFailure)
 defn kwarg_vec_int [input key label]
     parse_int_vec (lookup_kwarg_all (:kwargs input) key) label
 
@@ -413,7 +413,7 @@ anno flag_bool [ParsedInput Str] Bool
 defn flag_bool [input key]
     (:flags input).reduce false (fn [acc item] (or acc (item.= key)))
 
-anno bind_decode [(Result a TaskFailure) (Fn [a] (Result Nil TaskFailure))] (Result Nil TaskFailure)
+anno bind_decode [(Result a ChoreFailure) (Fn [a] (Result Nil ChoreFailure))] (Result Nil ChoreFailure)
 defn bind_decode [res cont]
     match res
         (Error e)
@@ -421,10 +421,10 @@ defn bind_decode [res cont]
         (Ok val)
             cont val
 
-anno wrap_task_result [TaskResult] (Result Nil TaskFailure)
-defn wrap_task_result [res]
+anno wrap_chore_result [ChoreResult] (Result Nil ChoreFailure)
+defn wrap_chore_result [res]
     match res
         (Error msg)
-            Error (TaskFailure {:kind RuntimeFailure :message msg})
+            Error (ChoreFailure {:kind RuntimeFailure :message msg})
         (Ok _)
             Ok Nil

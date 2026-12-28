@@ -1,17 +1,17 @@
-; Core data types and constructors for the lake task runner module.
+; Core data types and constructors for the chore runner module.
 
 import core [Empty and or cond derive format]
 
-;; Standard return type for lake task bodies (`Ok Nil` on success, `Error msg` on failure).
-alias TaskResult (Result Nil Str)
+;; Standard return type for chore bodies (`Ok Nil` on success, `Error msg` on failure).
+alias ChoreResult (Result Nil Str)
 
-;; Category of a task failure (CLI usage error vs runtime task error).
+;; Category of a chore failure (CLI usage error vs runtime chore error).
 derive [Eq ToStr]
     enum FailureKind
         UsageFailure
         RuntimeFailure
 
-;; Specification for a positional task argument.
+;; Specification for a positional chore argument.
 derive [Eq ToStr]
     struct ArgSpec {
         ;; Argument name shown in usage and errors.
@@ -28,7 +28,7 @@ derive [Eq ToStr]
         :variadic Bool
     }
 
-;; Specification for a key-value task option (`--opt val` / `-o val`).
+;; Specification for a key-value chore option (`--opt val` / `-o val`).
 derive [Eq ToStr]
     struct KwargSpec {
         ;; Internal variable/parameter name.
@@ -49,7 +49,7 @@ derive [Eq ToStr]
         :repeatable Bool
     }
 
-;; Specification for a boolean task flag (`--flag` / `-f`).
+;; Specification for a boolean chore flag (`--flag` / `-f`).
 derive [Eq ToStr]
     struct FlagSpec {
         ;; Internal variable/parameter name.
@@ -73,24 +73,24 @@ derive [Eq ToStr]
         :flags (Vec Str)
     }
 
-;; Outcome of parsing task CLI tokens: either help was requested or inputs were parsed.
+;; Outcome of parsing chore CLI tokens: either help was requested or inputs were parsed.
 derive [Eq ToStr]
     enum ParseOutcome
         HelpRequested
         Parsed ParsedInput
 
-;; Structured error from task CLI decoding or task execution.
+;; Structured error from chore CLI decoding or execution.
 derive [Eq ToStr]
-    struct TaskFailure {
-        ;; UsageFailure (exit 2 + task usage) or RuntimeFailure (exit 1).
+    struct ChoreFailure {
+        ;; UsageFailure (exit 2 + chore usage) or RuntimeFailure (exit 1).
         :kind FailureKind
         ;; Human-readable error message.
         :message Str
     }
 
-;; Registered task definition with CLI metadata and invocation callback.
-struct Task {
-    ;; Task name invoked on the CLI.
+;; Registered chore definition with CLI metadata and invocation callback.
+struct Chore {
+    ;; Chore name invoked on the CLI.
     :name Str
     ;; Short description shown in --list and --help.
     :doc Str
@@ -100,20 +100,20 @@ struct Task {
     :kwargs (Vec KwargSpec)
     ;; Boolean flag specifications.
     :flags (Vec FlagSpec)
-    ;; Optional macro-time schema error reported during task validation.
+    ;; Optional macro-time schema error reported during validation.
     :schema_error (Option Str)
-    ;; Decodes ParsedInput and executes the task body.
-    :invoke (Fn [ParsedInput] (Result Nil TaskFailure))
+    ;; Decodes ParsedInput and executes the chore body.
+    :invoke (Fn [ParsedInput] (Result Nil ChoreFailure))
 }
 
-;; Collection of tasks exposed by a lake task runner application.
+;; Collection of chores exposed by a chore runner application.
 struct App {
-    ;; Display name used in Usage lines (defaults to "lake" when empty).
+    ;; Display name used in Usage lines (defaults to "chore" when empty).
     :name Str
     ;; Optional application description printed at the top of --help.
     :desc Str
-    ;; Registered tasks in declaration order.
-    :tasks (Vec Task)
+    ;; Registered chores in declaration order.
+    :chores (Vec Chore)
 }
 
 ;; Pure output of dispatching a CLI argv vector against an App.
@@ -127,7 +127,7 @@ derive [Eq ToStr]
         :stderr Str
     }
 
-; Hygienic constructors used by `deftask` and the `lake` loader.
+; Hygienic constructors used by `defchore` and the `chore` loader.
 
 ;; Constructs an ArgSpec record.
 anno make_arg_spec [Str Str Str Bool (Option Str) Bool] ArgSpec
@@ -165,10 +165,10 @@ defn make_flag_spec [name long_name short_name desc]
         :desc desc
     }
 
-;; Constructs a Task record.
-anno make_task [Str Str (Vec ArgSpec) (Vec KwargSpec) (Vec FlagSpec) (Fn [ParsedInput] (Result Nil TaskFailure))] Task
-defn make_task [name doc arg_specs kw_specs fl_specs invoke]
-    Task {
+;; Constructs a Chore record.
+anno make_chore [Str Str (Vec ArgSpec) (Vec KwargSpec) (Vec FlagSpec) (Fn [ParsedInput] (Result Nil ChoreFailure))] Chore
+defn make_chore [name doc arg_specs kw_specs fl_specs invoke]
+    Chore {
         :name name
         :doc doc
         :args arg_specs
@@ -178,24 +178,24 @@ defn make_task [name doc arg_specs kw_specs fl_specs invoke]
         :invoke invoke
     }
 
-;; Constructs an invalid Task record that fails schema validation with msg.
-anno make_invalid_task [Str Str Str] Task
-defn make_invalid_task [name doc msg]
-    Task {
+;; Constructs an invalid Chore record that fails schema validation with msg.
+anno make_invalid_chore [Str Str Str] Chore
+defn make_invalid_chore [name doc msg]
+    Chore {
         :name name
         :doc doc
         :args []
         :kwargs []
         :flags []
         :schema_error (Some msg)
-        :invoke (fn [_] (Error (TaskFailure {:kind UsageFailure :message msg})))
+        :invoke (fn [_] (Error (ChoreFailure {:kind UsageFailure :message msg})))
     }
 
 ;; Constructs an App record.
-anno make_app [Str Str (Vec Task)] App
-defn make_app [name desc ts]
+anno make_app [Str Str (Vec Chore)] App
+defn make_app [name desc cs]
     App {
         :name name
         :desc desc
-        :tasks ts
+        :chores cs
     }

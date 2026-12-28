@@ -1,0 +1,5 @@
+#!/usr/bin/env sero
+
+import chore __chore_mod
+
+__chore_mod/load_and_run "chores.sr"

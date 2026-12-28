@@ -2,7 +2,7 @@ import core [Empty format]
 import core/cmd [command]
 import core/parser [parse]
 import core/testing [describe test all eq ok]
-import task [deftask $ make_app dispatch validate_task validate_app format_help format_list format_task_help format_cmd augment_tasks_ast load_tasks_ast]
+import chore [defchore $ make_app dispatch validate_chore validate_app format_help format_list format_chore_help format_cmd augment_chores_ast load_chores_ast]
 
 ; Shared helper function
 anno greet_helper [Str Int Bool] (Result Nil Str)
@@ -11,17 +11,17 @@ defn greet_helper [who _times _loud]
         Error "refusing to greet bad"
         Ok Nil
 
-; --- Sample tasks defined with function-style deftask ---
+; --- Sample chores defined with function-style defchore ---
 
 ;; Greet someone
-deftask greet [
+defchore greet [
     [who Str {:desc "Name to greet"}]
     [times Int {:long "times" :short "n" :default 1 :desc "Repeat count"}]
     [loud Bool {:short "l" :desc "Shout greeting"}]]
     greet_helper who times loud
 
 ;; Deploy a service
-deftask deploy [
+defchore deploy [
     [env Str {:desc "Target environment"}]
     [extra (Vec Str) {:desc "Extra targets"}]
     [port Int {:short "p" :default 8080 :desc "Port to bind"}]
@@ -35,25 +35,25 @@ deftask deploy [
         Ok Nil
 
 ;; Test Int args and defaults
-deftask math_task [
+defchore math_chore [
     [base Int {:default 10 :desc "Base integer"}]
     [opt (Option Int) {:desc "Optional offset"}]
     [nums (Vec Int) {:long "num" :desc "Numbers to add"}]]
     Ok Nil
 
 ;; No explicit body expression
-deftask empty_body []
+defchore empty_body []
 
 ;; Always fails
-deftask fail_step []
+defchore fail_step []
     Error "step exploded"
 
-;; Calls another task directly as a normal function
-deftask call_greet []
+;; Calls another chore directly as a normal function
+defchore call_greet []
     greet "world" 2 true
 
 ;; Returns Error unless decoded values match expected values
-deftask verify_values [
+defchore verify_values [
     [env Str {:desc "Env"}]
     [rest (Vec Str) {:desc "Rest"}]
     [port Int {:short "p" :default 8080 :desc "Port"}]
@@ -79,59 +79,59 @@ deftask verify_values [
             Error (format "rest mismatch: {}" rest)
         Error (format "env mismatch: {}" env)
 
-; --- Invalid tasks for strict schema/collision tests ---
+; --- Invalid chores for strict schema/collision tests ---
 
-deftask dup_short_derived [
+defchore dup_short_derived [
     [token Str {:long "token"}]
     [tag (Option Str) {:long "tag"}]]
     Ok Nil
 
-deftask dup_short_explicit [
+defchore dup_short_explicit [
     [port Int {:short "p" :default 8080}]
     [out Str {:short "p" :default "app"}]]
     Ok Nil
 
-deftask clash_help_short [
+defchore clash_help_short [
     [host Str {:long "host"}]]
     Ok Nil
 
-deftask clash_help_long [
+defchore clash_help_long [
     [help Bool {:short "x"}]]
     Ok Nil
 
-deftask dup_long_flag [
+defchore dup_long_flag [
     [first Str {:long "out" :short "a"}]
     [second Str {:long "out" :short "b"}]]
     Ok Nil
 
-deftask bad_short_len [
+defchore bad_short_len [
     [out Str {:short "ab"}]]
     Ok Nil
 
-deftask variadic_not_last [
+defchore variadic_not_last [
     [extra (Vec Str)]
     [after Str]]
     Ok Nil
 
-deftask bad_opt_key [
+defchore bad_opt_key [
     [who Str {:bogus "nope"}]]
     Ok Nil
 
-deftask bad_bool_default [
+defchore bad_bool_default [
     [loud Bool {:default true}]]
     Ok Nil
 
-deftask bad_param_type [
+defchore bad_param_type [
     [ratio Float]]
     Ok Nil
 
 def sample_app
-    make_app "lake" "Sample project tasks"
-        , [__task_greet __task_deploy __task_math_task __task_empty_body __task_fail_step __task_call_greet __task_verify_values]
+    make_app "chore" "Sample project chores"
+        , [__chore_greet __chore_deploy __chore_math_chore __chore_empty_body __chore_fail_step __chore_call_greet __chore_verify_values]
 
-describe "lake/task"
-    describe "auto-documentation (--help, --list, help <task>, <task> --help)"
-        test "--help, -h, bare help, and no-arg invocation print app overview and task list"
+describe "chore"
+    describe "auto-documentation (--help, --list, help <name>, <name> --help)"
+        test "--help, -h, bare help, and no-arg invocation print app overview and chore list"
             def r1 (dispatch sample_app ["--help"])
             def r2 (dispatch sample_app ["-h"])
             def r3 (dispatch sample_app ["help"])
@@ -144,12 +144,12 @@ describe "lake/task"
                 eq r2 r1
                 eq r3 r1
                 eq r4 r1
-                ok ((:stdout r1).includes? "Sample project tasks")
-                ok ((:stdout r1).includes? "lake <task> [args...] [options...]")
+                ok ((:stdout r1).includes? "Sample project chores")
+                ok ((:stdout r1).includes? "chore <name> [args...] [options...]")
                 ok ((:stdout r1).includes? "Greet someone")
                 ok ((:stdout r1).includes? "Deploy a service")
 
-        test "--list and -l print aligned task list with ;; docs"
+        test "--list and -l print aligned chore list with ;; docs"
             def r1 (dispatch sample_app ["--list"])
             def r2 (dispatch sample_app ["-l"])
             all
@@ -161,7 +161,7 @@ describe "lake/task"
                 ok ((:stdout r1).includes? "deploy")
                 ok ((:stdout r1).includes? "Deploy a service")
 
-        test "help <task> and <task> --help document args, derived short/long flags, types, and defaults"
+        test "help <name> and <name> --help document args, derived short/long flags, types, and defaults"
             def r1 (dispatch sample_app ["help" "deploy"])
             def r2 (dispatch sample_app ["deploy" "--help"])
             def r3 (dispatch sample_app ["deploy" "-h"])
@@ -172,7 +172,7 @@ describe "lake/task"
                 eq r2 r1
                 eq r3 r1
                 ok (out.includes? "deploy — Deploy a service")
-                ok (out.includes? "lake deploy <env: Str> [extra...: (Vec Str)] [options...]")
+                ok (out.includes? "chore deploy <env: Str> [extra...: (Vec Str)] [options...]")
                 ok (out.includes? "env")
                 ok (out.includes? "Target environment (required)")
                 ok (out.includes? "(Vec Str)")
@@ -190,17 +190,17 @@ describe "lake/task"
                 ok (out.includes? "Dry run mode (default: false)")
 
     describe "callable top-level defn generation"
-        test "deftask binds a callable typed top-level function"
+        test "defchore binds a callable typed top-level function"
             def direct_ok (greet "alice" 3 true)
             def direct_err (greet "bad" 1 false)
             def empty_ok (empty_body)
-            def via_task (dispatch sample_app ["call_greet"])
+            def via_chore (dispatch sample_app ["call_greet"])
             all
                 eq direct_ok (Ok Nil)
                 eq direct_err (Error "refusing to greet bad")
                 eq empty_ok (Ok Nil)
-                eq (:code via_task) 0
-                eq (:stderr via_task) ""
+                eq (:code via_chore) 0
+                eq (:stderr via_chore) ""
 
     describe "schema-aware CLI parsing"
         test "boolean flag before positional arg does not consume positional and derives --long"
@@ -217,8 +217,8 @@ describe "lake/task"
         test "supports derived short/long flags, short clusters, repeatable kwargs, Options, variadics, and --"
             def r1 (dispatch sample_app ["deploy" "-dv" "-t" "tok" "--label" "a" "-L=b" "prod" "api" "web"])
             def r2 (dispatch sample_app ["deploy" "--token=tok" "--" "--not-a-flag"])
-            def r3 (dispatch sample_app ["math_task" "-5" "42" "-n" "-1" "--num=9"])
-            def r4 (dispatch sample_app ["math_task"])
+            def r3 (dispatch sample_app ["math_chore" "-5" "42" "-n" "-1" "--num=9"])
+            def r4 (dispatch sample_app ["math_chore"])
             def r5 (dispatch sample_app ["verify_values" "-d" "--port" "1111" "-p" "9000" "-t=v2" "--num" "-1" "-N=42" "prod" "api" "web"])
             all
                 eq (:code r1) 0
@@ -230,32 +230,32 @@ describe "lake/task"
 
     describe "strict flag collision and schema validation"
         test "rejects auto-derived and explicit short/long collisions and reserved help flags"
-            def r_dup_derived (dispatch (make_app "lake" "" [__task_dup_short_derived]) ["--list"])
-            def r_dup_explicit (validate_task __task_dup_short_explicit)
-            def r_help_short (validate_task __task_clash_help_short)
-            def r_help_long (validate_task __task_clash_help_long)
-            def r_dup_long (validate_task __task_dup_long_flag)
-            def r_bad_short (validate_task __task_bad_short_len)
-            def r_var_pos (validate_task __task_variadic_not_last)
-            def r_bad_key (validate_task __task_bad_opt_key)
-            def r_bool_def (validate_task __task_bad_bool_default)
-            def r_bad_type (validate_task __task_bad_param_type)
+            def r_dup_derived (dispatch (make_app "chore" "" [__chore_dup_short_derived]) ["--list"])
+            def r_dup_explicit (validate_chore __chore_dup_short_explicit)
+            def r_help_short (validate_chore __chore_clash_help_short)
+            def r_help_long (validate_chore __chore_clash_help_long)
+            def r_dup_long (validate_chore __chore_dup_long_flag)
+            def r_bad_short (validate_chore __chore_bad_short_len)
+            def r_var_pos (validate_chore __chore_variadic_not_last)
+            def r_bad_key (validate_chore __chore_bad_opt_key)
+            def r_bool_def (validate_chore __chore_bad_bool_default)
+            def r_bad_type (validate_chore __chore_bad_param_type)
             all
                 eq (:code r_dup_derived) 2
                 ok ((:stderr r_dup_derived).includes? "duplicate short flag '-t' (used by 'token' and 'tag')")
-                eq r_dup_explicit (Error "task 'dup_short_explicit': duplicate short flag '-p' (used by 'port' and 'out')")
-                eq r_help_short (Error "task 'clash_help_short': short flag '-h' on 'host' conflicts with built-in help flag")
-                eq r_help_long (Error "task 'clash_help_long': long flag '--help' on 'help' conflicts with built-in help flag")
-                eq r_dup_long (Error "task 'dup_long_flag': duplicate long flag '--out' (used by 'first' and 'second')")
-                eq r_bad_short (Error "task 'bad_short_len': short flag 'ab' on 'out' must be a single character")
-                eq r_var_pos (Error "task 'variadic_not_last': variadic argument 'extra' must be the last positional argument")
-                eq r_bad_key (Error "task 'bad_opt_key': unknown option key :bogus on parameter 'who'")
-                eq r_bool_def (Error "task 'bad_bool_default': Bool flag 'loud' does not accept :default (flags always default to false)")
-                eq r_bad_type (Error "task 'bad_param_type': unsupported type 'Float' on parameter 'ratio'")
+                eq r_dup_explicit (Error "chore 'dup_short_explicit': duplicate short flag '-p' (used by 'port' and 'out')")
+                eq r_help_short (Error "chore 'clash_help_short': short flag '-h' on 'host' conflicts with built-in help flag")
+                eq r_help_long (Error "chore 'clash_help_long': long flag '--help' on 'help' conflicts with built-in help flag")
+                eq r_dup_long (Error "chore 'dup_long_flag': duplicate long flag '--out' (used by 'first' and 'second')")
+                eq r_bad_short (Error "chore 'bad_short_len': short flag 'ab' on 'out' must be a single character")
+                eq r_var_pos (Error "chore 'variadic_not_last': variadic argument 'extra' must be the last positional argument")
+                eq r_bad_key (Error "chore 'bad_opt_key': unknown option key :bogus on parameter 'who'")
+                eq r_bool_def (Error "chore 'bad_bool_default': Bool flag 'loud' does not accept :default (flags always default to false)")
+                eq r_bad_type (Error "chore 'bad_param_type': unsupported type 'Float' on parameter 'ratio'")
 
     describe "strict validation & runtime error propagation"
-        test "rejects unknown tasks, unknown options, bad types, missing args, and extra positionals with exit 2"
-            def u_task (dispatch sample_app ["nope"])
+        test "rejects unknown chores, unknown options, bad types, missing args, and extra positionals with exit 2"
+            def u_chore (dispatch sample_app ["nope"])
             def u_global (dispatch sample_app ["--wat"])
             def u_opt (dispatch sample_app ["greet" "alice" "--unknown"])
             def fl_val (dispatch sample_app ["greet" "alice" "--loud=yes"])
@@ -266,8 +266,8 @@ describe "lake/task"
             def bad_int (dispatch sample_app ["greet" "alice" "--times" "abc"])
             def extra_arg (dispatch sample_app ["greet" "alice" "extra"])
             all
-                eq (:code u_task) 2
-                ok ((:stderr u_task).includes? "unknown task: nope")
+                eq (:code u_chore) 2
+                ok ((:stderr u_chore).includes? "unknown chore: nope")
                 eq (:code u_global) 2
                 ok ((:stderr u_global).includes? "unknown global option: --wat")
                 eq (:code u_opt) 2
@@ -296,7 +296,7 @@ describe "lake/task"
                 eq (:code r2) 1
                 eq (:stderr r2) "error: step exploded\n"
 
-    describe "command formatting & task $ macro"
+    describe "command formatting & chore $ macro"
         test "format_cmd quotes spaces, empty args, and formats pipelines"
             def c (command "go" ["build" "-ldflags" "-s -w" "" "main.go"])
             def p ((command "printf" ["hi\n"]).pipe (command "wc" ["-l"]))
@@ -304,7 +304,7 @@ describe "lake/task"
                 eq (format_cmd c) "+ go build -ldflags \"-s -w\" \"\" main.go"
                 eq (format_cmd p) "+ printf \"hi\\n\" | wc -l"
 
-        test "task $ maps exit 0 to Ok Nil, non-zero to Error, and supports | pipelines"
+        test "chore $ maps exit 0 to Ok Nil, non-zero to Error, and supports | pipelines"
             def ok1 ($ true)
             def err1 ($ false)
             def piped ($ printf "hello\n" | grep hello)
@@ -313,26 +313,26 @@ describe "lake/task"
                 eq err1 (Error "command 'false' exited with status 1")
                 eq piped (Ok Nil)
 
-    describe "AST task discovery & loader"
-        test "augment_tasks_ast discovers bare and qualified deftask forms with ;; docs"
-            def src ";; Task A\ndeftask a []\n    Ok Nil\n\n;; Task B\ntask/deftask b [[x Str]]\n    Ok Nil\n"
+    describe "AST chore discovery & loader"
+        test "augment_chores_ast discovers bare and qualified defchore forms with ;; docs"
+            def src ";; Chore A\ndefchore a []\n    Ok Nil\n\n;; Chore B\nchore/defchore b [[x Str]]\n    Ok Nil\n"
             match (parse src)
                 (Error _)
                     ok false
                 (Ok prog)
-                    match (augment_tasks_ast prog)
+                    match (augment_chores_ast prog)
                         (Error _)
                             ok false
                         (Ok ast_prog)
                             def text (ast_prog.to_str)
                             all
-                                ok (text.includes? "__task_a")
-                                ok (text.includes? "__task_b")
-                                ok (text.includes? "__lake_task/make_app lake  [ __task_a __task_b ]")
+                                ok (text.includes? "__chore_a")
+                                ok (text.includes? "__chore_b")
+                                ok (text.includes? "__chore_mod/make_app chore  [ __chore_a __chore_b ]")
 
-        test "load_tasks_ast reports missing file cleanly"
-            match (load_tasks_ast "__missing_tasks_99999.sr")
+        test "load_chores_ast reports missing file cleanly"
+            match (load_chores_ast "__missing_chores_99999.sr")
                 (Ok _)
                     ok false
                 (Error msg)
-                    eq msg "lake: __missing_tasks_99999.sr not found in current directory"
+                    eq msg "chore: __missing_chores_99999.sr not found in current directory"

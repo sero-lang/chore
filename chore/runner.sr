@@ -1,47 +1,47 @@
-; Pure CLI dispatch and process runner for lake.
+; Pure CLI dispatch and process runner for chore.
 
 import core/io [print eprint]
 import core/os os
 
-;; Looks up a task by name in ts, returning `Some task` or `None`.
-anno find_task [(Vec Task) Str] (Option Task)
-defn find_task [ts name]
-    anno go [Int] (Option Task)
+;; Looks up a chore by name in cs, returning `Some chore` or `None`.
+anno find_chore [(Vec Chore) Str] (Option Chore)
+defn find_chore [cs name]
+    anno go [Int] (Option Chore)
     defn go [i]
-        match (ts.nth i)
+        match (cs.nth i)
             None
                 None
-            (Some t)
-                if ((:name t).= name)
-                    Some t
+            (Some c)
+                if ((:name c).= name)
+                    Some c
                     go (i.+ 1)
     go 0
 
-;; Parses task_argv and invokes task, mapping usage and runtime failures into a DispatchResult.
-anno dispatch_task [App Task (Vec Str)] DispatchResult
-defn dispatch_task [app task task_argv]
-    match (parse_task_argv task task_argv)
+;; Parses chore_argv and invokes c, mapping usage and runtime failures into a DispatchResult.
+anno dispatch_chore [App Chore (Vec Str)] DispatchResult
+defn dispatch_chore [app c chore_argv]
+    match (parse_chore_argv c chore_argv)
         (Error f)
             DispatchResult {
                 :code 2
                 :stdout ""
-                :stderr (format "error: {}\n\n{}" (:message f) (format_task_help app task))
+                :stderr (format "error: {}\n\n{}" (:message f) (format_chore_help app c))
             }
         (Ok HelpRequested)
             DispatchResult {
                 :code 0
-                :stdout (format_task_help app task)
+                :stdout (format_chore_help app c)
                 :stderr ""
             }
         (Ok (Parsed parsed))
-            match ((:invoke task) parsed)
+            match ((:invoke c) parsed)
                 (Error f)
                     match (:kind f)
                         UsageFailure
                             DispatchResult {
                                 :code 2
                                 :stdout ""
-                                :stderr (format "error: {}\n\n{}" (:message f) (format_task_help app task))
+                                :stderr (format "error: {}\n\n{}" (:message f) (format_chore_help app c))
                             }
                         RuntimeFailure
                             DispatchResult {
@@ -52,7 +52,7 @@ defn dispatch_task [app task task_argv]
                 (Ok _)
                     DispatchResult {:code 0 :stdout "" :stderr ""}
 
-;; Purely dispatches raw CLI argv against app (--help, --list, help <task>, or <task>).
+;; Purely dispatches raw CLI argv against app (--help, --list, help <name>, or <name>).
 anno dispatch [App (Vec Str)] DispatchResult
 defn dispatch [app raw]
     match (validate_app app)
@@ -73,17 +73,17 @@ defn dispatch [app raw]
                                 None
                                     DispatchResult {:code 0 :stdout (format_help app) :stderr ""}
                                 (Some target)
-                                    match (find_task (:tasks app) target)
+                                    match (find_chore (:chores app) target)
                                         None
                                             DispatchResult {
                                                 :code 2
                                                 :stdout ""
-                                                :stderr (format "unknown task: {}\nRun with --list to see available tasks.\n" target)
+                                                :stderr (format "unknown chore: {}\nRun with --list to see available chores.\n" target)
                                             }
-                                        (Some t)
-                                            DispatchResult {:code 0 :stdout (format_task_help app t) :stderr ""}
+                                        (Some c)
+                                            DispatchResult {:code 0 :stdout (format_chore_help app c) :stderr ""}
                         else
-                            match (find_task (:tasks app) first)
+                            match (find_chore (:chores app) first)
                                 None
                                     if (first.starts_with? "-")
                                         DispatchResult {
@@ -94,10 +94,10 @@ defn dispatch [app raw]
                                         DispatchResult {
                                             :code 2
                                             :stdout ""
-                                            :stderr (format "unknown task: {}\nRun with --list to see available tasks.\n" first)
+                                            :stderr (format "unknown chore: {}\nRun with --list to see available chores.\n" first)
                                         }
-                                (Some t)
-                                    dispatch_task app t (raw.drop 1)
+                                (Some c)
+                                    dispatch_chore app c (raw.drop 1)
 
 ;; Dispatches process argv (`core/os/args`) against app, prints output, and exits on non-zero status.
 anno run_app [App] Nil

@@ -1,4 +1,4 @@
-; Automatic documentation formatters for lake (--help, --list, help <task>).
+; Automatic documentation formatters for chore (--help, --list, help <name>).
 
 anno repeat_spaces [Int] Str
 defn repeat_spaces [n]
@@ -20,32 +20,32 @@ anno app_display_name [App] Str
 defn app_display_name [app]
     let [name (:name app)]
         if (name.empty?)
-            "lake"
+            "chore"
             name
 
 anno format_flag_names [Str Str] Str
 defn format_flag_names [short_name long_name]
     format "-{}, --{}" short_name long_name
 
-anno max_task_name_width [(Vec Task)] Int
-defn max_task_name_width [ts]
-    ts.reduce 0
-        fn [best t]
-            let [w ((:name t).count)]
+anno max_chore_name_width [(Vec Chore)] Int
+defn max_chore_name_width [cs]
+    cs.reduce 0
+        fn [best c]
+            let [w ((:name c).count)]
                 if (w.> best) w best
 
-;; Formats an aligned list of all tasks in app.
+;; Formats an aligned list of all chores in app.
 anno format_list [App] Str
 defn format_list [app]
-    def ts (:tasks app)
-    def width ((max_task_name_width ts).+ 4)
-    ts.reduce ""
-        fn [acc t]
-            def doc_str (:doc t)
+    def cs (:chores app)
+    def width ((max_chore_name_width cs).+ 4)
+    cs.reduce ""
+        fn [acc c]
+            def doc_str (:doc c)
             def line
                 if (doc_str.empty?)
-                    format "  {}\n" (:name t)
-                    format "  {}{}\n" (pad_right (:name t) width) doc_str
+                    format "  {}\n" (:name c)
+                    format "  {}{}\n" (pad_right (:name c) width) doc_str
             acc.concat line
 
 ;; Formats the top-level application help text (--help / -h).
@@ -53,11 +53,11 @@ anno format_help [App] Str
 defn format_help [app]
     def desc (:desc app)
     def header (if (desc.empty?) "" (format "{}\n\n" desc))
-    def usage (format "Usage:\n  {} <task> [args...] [options...]\n\n" (app_display_name app))
-    def tasks_body (format_list app)
-    def tasks_sec (if (tasks_body.empty?) "Tasks:\n  (none)\n\n" (format "Tasks:\n{}\n" tasks_body))
-    def globals "Global options:\n  -h, --help    Show help\n  -l, --list    List available tasks\n"
-    "".join [header usage tasks_sec globals]
+    def usage (format "Usage:\n  {} <name> [args...] [options...]\n\n" (app_display_name app))
+    def chores_body (format_list app)
+    def chores_sec (if (chores_body.empty?) "Chores:\n  (none)\n\n" (format "Chores:\n{}\n" chores_body))
+    def globals "Global options:\n  -h, --help    Show help\n  -l, --list    List available chores\n"
+    "".join [header usage chores_sec globals]
 
 anno format_arg_usage [(Vec ArgSpec)] Str
 defn format_arg_usage [arg_specs]
@@ -133,16 +133,16 @@ defn collect_option_rows [kw_specs fl_specs]
                 [label "Bool" info]
     kw_rows.concat fl_rows
 
-;; Formats detailed help text for a single task (help <task> / <task> --help).
-anno format_task_help [App Task] Str
-defn format_task_help [app task]
-    def doc_str (:doc task)
-    def title (if (doc_str.empty?) (format "{}\n\n" (:name task)) (format "{} — {}\n\n" (:name task) doc_str))
-    def has_opts (or (((:kwargs task).count).> 0) (((:flags task).count).> 0))
+;; Formats detailed help text for a single chore (help <name> / <name> --help).
+anno format_chore_help [App Chore] Str
+defn format_chore_help [app c]
+    def doc_str (:doc c)
+    def title (if (doc_str.empty?) (format "{}\n\n" (:name c)) (format "{} — {}\n\n" (:name c) doc_str))
+    def has_opts (or (((:kwargs c).count).> 0) (((:flags c).count).> 0))
     def opt_suffix (if has_opts " [options...]" "")
-    def usage (format "Usage:\n  {} {}{}{}\n" (app_display_name app) (:name task) (format_arg_usage (:args task)) opt_suffix)
-    def arg_rows (collect_arg_rows (:args task))
+    def usage (format "Usage:\n  {} {}{}{}\n" (app_display_name app) (:name c) (format_arg_usage (:args c)) opt_suffix)
+    def arg_rows (collect_arg_rows (:args c))
     def args_sec (if ((arg_rows.count).> 0) (format "\nArgs:\n{}" (render_rows arg_rows)) "")
-    def opt_rows (collect_option_rows (:kwargs task) (:flags task))
+    def opt_rows (collect_option_rows (:kwargs c) (:flags c))
     def opts_sec (if ((opt_rows.count).> 0) (format "\nOptions:\n{}" (render_rows opt_rows)) "")
     "".join [title usage args_sec opts_sec]

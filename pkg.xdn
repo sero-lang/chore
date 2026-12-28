@@ -1,0 +1,2 @@
+package "github.com/sero-lang/chore"
+main "bin/chore"

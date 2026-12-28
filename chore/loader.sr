@@ -1,0 +1,72 @@
+; AST loader, chore auto-discovery, and macro-time runner used by the `chore` script.
+
+import core/fs [exists? read_file]
+import core/io [eprintln]
+import core/os os
+import core/parser [parse]
+
+anno is_defchore_head [Expr] Bool
+defn is_defchore_head [node]
+    match node
+        (Symbol s)
+            let [n (s.name)]
+                or (n.= "defchore") (n.ends_with? "/defchore")
+        _
+            false
+
+;; Scans a parsed chores.sr `(do ...)` AST for `defchore` forms and appends a
+;; `__chore_mod/run_app` dispatch call wiring all discovered chores.
+anno augment_chores_ast [(List Expr)] (Result (List Expr) Str)
+defn augment_chores_ast [prog]
+    anno scan [(List Expr) (List Expr)] (Result (List Expr) Str)
+    defn scan [forms chore_syms]
+        match forms
+            (list)
+                def dispatch_form `(__chore_mod/run_app (__chore_mod/make_app "chore" "" [~..chore_syms]))
+                Ok (prog.concat (list dispatch_form))
+            (list (list head (Symbol chore_sym) .._) ..rest)
+                if (is_defchore_head head)
+                    let [name_str (chore_sym.name)
+                         meta_sym (Symbol ("__chore_".concat name_str))
+                         next_syms (chore_syms.concat (list meta_sym))]
+                        scan rest next_syms
+                    scan rest chore_syms
+            (list _ ..rest)
+                scan rest chore_syms
+
+    scan (prog.rest) '()
+
+;; Reads and parses the chores file at path and augments it with auto-discovered dispatch.
+anno load_chores_ast [Str] (Result (List Expr) Str)
+defn load_chores_ast [path]
+    if ((exists? path).not)
+        Error (format "chore: {} not found in current directory" path)
+        match (read_file path)
+            (Error e)
+                Error (format "chore: cannot read {}: {}" path (e.message))
+            (Ok src)
+                match (parse src)
+                    (Error msg)
+                        Error msg
+                    (Ok prog)
+                        augment_chores_ast prog
+
+;; Prints an error message to stderr and exits the process with status code 1.
+anno fail_and_exit [Str] Nil
+defn fail_and_exit [msg]
+    eprintln msg
+    os/exit 1
+
+;; Macro-time loader invoked by the `chore` executable script.
+;; Reads, parses, and augments path during Phase 1 macro expansion, returning the
+;; full `(do ...)` program AST directly (or a `fail_and_exit` call on error).
+defmacro load_and_run [path]
+    match path
+        (Str path_str)
+            match (load_chores_ast path_str)
+                (Ok ast_prog)
+                    ast_prog
+                (Error msg)
+                    `(~fail_and_exit ~msg)
+        _
+            `(~fail_and_exit "chore: load_and_run expects a string path")
