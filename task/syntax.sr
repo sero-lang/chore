@@ -1,8 +1,23 @@
-; Ergonomic `deftask` macro for lake task files.
+; Ergonomic function-style `deftask` macro for lake task files.
 
-;; Defines a typed CLI task bound to `__task_<name>` with optional `:doc`, `:default`,
-;; `:arg`, `:kwarg`, and `:flag` clauses followed by a body returning `(Result Nil Str)`.
-defmacro deftask [name ..clauses]
+;; Defines a typed CLI task bound to both a callable top-level `defn <name>` and
+;; task metadata `__task_<name>`.
+;;
+;; Syntax:
+;;   ;; Task description (captured via `&doc`)
+;;   deftask <name> [
+;;       [arg Str {:desc "..." :default "..."}]
+;;       [opt Int {:long "opt" :short "o" :desc "..." :default 1}]
+;;       [flag Bool {:short "f" :desc "..."}]]
+;;       body...
+;;
+;; Parameter rules:
+;; - `[name Type]` or `[name Type {:desc :default :long :short}]`
+;; - `Bool` parameters are always CLI flags; other types become named CLI options
+;;   when `:long` or `:short` is present, and positional arguments otherwise.
+;; - Named options and flags always expose both `--long` and `-short`, defaulting to
+;;   kebab-case of `name` (`_` -> `-`) and the first character of `name`.
+defmacro deftask [name params ..body]
     anno lookup_entry [(List [Keyword Expr]) Keyword] (Option Expr)
     defn lookup_entry [entries target]
         match entries
@@ -15,17 +30,17 @@ defmacro deftask [name ..clauses]
             (list _ ..rest)
                 lookup_entry rest target
 
-    anno opt_str_ast [(Option Expr)] Expr
-    defn opt_str_ast [opt_val]
-        match opt_val
-            None
-                'None
-            (Some v)
-                match v
-                    Nil
-                        'None
-                    _
-                        `(Some ~v)
+    anno validate_opt_keys [(List [Keyword Expr]) Str] (Option Str)
+    defn validate_opt_keys [entries var_name]
+        match entries
+            (list)
+                None
+            (list [k _] ..rest)
+                if (or (k.= :desc) (or (k.= :default) (or (k.= :long) (k.= :short))))
+                    validate_opt_keys rest var_name
+                    Some (format "unknown option key {} on parameter '{}'" k var_name)
+            (list _ ..rest)
+                validate_opt_keys rest var_name
 
     anno def_doc_ast [(Option Expr)] Expr
     defn def_doc_ast [def_opt]
@@ -35,14 +50,6 @@ defmacro deftask [name ..clauses]
             (Some def_expr)
                 `(Some ((. ToStr to_str) ~def_expr))
 
-    anno extract_opts [(List Expr)] (List [Keyword Expr])
-    defn extract_opts [extra]
-        match extra
-            (list (Struct opts) .._)
-                opts.entries
-            _
-                '()
-
     anno classify_type [Expr] {:kind Keyword :type_name Str :anno Expr :variadic Bool :repeatable Bool :optional Bool}
     defn classify_type [t]
         match t
@@ -50,6 +57,8 @@ defmacro deftask [name ..clauses]
                 {:kind :str :type_name "Str" :anno 'Str :variadic false :repeatable false :optional false}
             'Int
                 {:kind :int :type_name "Int" :anno 'Int :variadic false :repeatable false :optional false}
+            'Bool
+                {:kind :bool :type_name "Bool" :anno 'Bool :variadic false :repeatable false :optional true}
             (list 'Option 'Str)
                 {:kind :option_str :type_name "(Option Str)" :anno '(Option Str) :variadic false :repeatable false :optional true}
             (list 'Option 'Int)
@@ -61,13 +70,15 @@ defmacro deftask [name ..clauses]
             _
                 {:kind :unknown :type_name (t.to_str) :anno t :variadic false :repeatable false :optional false}
 
-    anno is_meta_clause [Expr] Bool
-    defn is_meta_clause [node]
-        match node
-            (list (Keyword h) .._)
-                or (h.= :doc) (or (h.= :default) (or (h.= :arg) (or (h.= :kwarg) (h.= :flag))))
-            _
-                false
+    anno resolve_str_opt [(Option Expr) Str Str Str] (Result Str Str)
+    defn resolve_str_opt [opt_val fallback key_label var_name]
+        match opt_val
+            None
+                Ok fallback
+            (Some (Str s))
+                Ok s
+            (Some _)
+                Error (format "{} on parameter '{}' must be a string literal" key_label var_name)
 
     def in_sym (gensym "in")
 
@@ -119,151 +130,117 @@ defmacro deftask [name ..clauses]
             else
                 `(~kwarg_vec_int ~in_sym ~var_name ~label_str)
 
-    anno kwarg_label [(Option Expr) (Option Expr) Str] Str
-    defn kwarg_label [long_opt short_opt var_name]
-        match long_opt
-            (Some (Str l))
-                format "--{}" l
-            _
-                match short_opt
-                    (Some (Str s))
-                        format "-{}" s
-                    _
-                        format "--{}" var_name
-
-    anno make_arg_info [Expr (Option Expr)] {:desc Expr :def_opt (Option Expr)}
-    defn make_arg_info [desc def_opt]
-        {:desc desc :def_opt def_opt}
-
-    anno parse_clauses [(List Expr) Expr Int (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec {:mode Keyword :val_sym Symbol :expr Expr})] {:doc Expr :param_syms (Vec Expr) :param_types (Vec Expr) :arg_specs (Vec Expr) :kwarg_specs (Vec Expr) :flag_specs (Vec Expr) :steps (Vec {:mode Keyword :val_sym Symbol :expr Expr}) :body (List Expr)}
-    defn parse_clauses [rest doc_expr arg_idx param_syms param_types arg_specs kwarg_specs flag_specs steps]
+    anno parse_params [(List Expr) Int (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec {:mode Keyword :val_sym Symbol :expr Expr})] (Result {:param_syms (Vec Expr) :param_types (Vec Expr) :arg_specs (Vec Expr) :kwarg_specs (Vec Expr) :flag_specs (Vec Expr) :steps (Vec {:mode Keyword :val_sym Symbol :expr Expr})} Str)
+    defn parse_params [rest arg_idx param_syms param_types arg_specs kwarg_specs flag_specs steps]
         match rest
             (list)
-                {:doc doc_expr
-                 :param_syms param_syms
-                 :param_types param_types
-                 :arg_specs arg_specs
-                 :kwarg_specs kwarg_specs
-                 :flag_specs flag_specs
-                 :steps steps
-                 :body '()}
-            (list clause ..tail)
-                if (is_meta_clause clause)
-                    match clause
-                        (list :doc new_doc .._)
-                            parse_clauses tail new_doc arg_idx param_syms param_types arg_specs kwarg_specs flag_specs steps
-                        (list :default .._)
-                            parse_clauses tail doc_expr arg_idx param_syms param_types arg_specs kwarg_specs flag_specs steps
-                        (list :arg (Symbol var_sym) type_expr ..extra)
-                            def var_name (var_sym.name)
-                            def tinfo (classify_type type_expr)
-                            def info
-                                match extra
-                                    (list)
-                                        make_arg_info "" None
-                                    (list (Struct opts) .._)
-                                        let [es (opts.entries)]
-                                            make_arg_info ((lookup_entry es :desc).unwrap_or "") (lookup_entry es :default)
-                                    (list other .._)
-                                        make_arg_info other None
-                            def desc_expr (info :desc)
-                            def def_opt (info :def_opt)
-                            def required (and ((tinfo :optional).not) ((def_opt.some?).not))
-                            def def_doc (def_doc_ast def_opt)
-                            def decoder (arg_decoder (tinfo :kind) arg_idx var_name def_opt)
-                            def spec_ast `(~make_arg_spec ~var_name ~(tinfo :type_name) ~desc_expr ~required ~def_doc ~(tinfo :variadic))
-                            def val_sym (gensym var_name)
-                            def step_rec {:mode :decode :val_sym val_sym :expr decoder}
-                            parse_clauses tail doc_expr (arg_idx.+ 1)
-                                , (param_syms.conj var_sym)
-                                , (param_types.conj (tinfo :anno))
-                                , (arg_specs.conj spec_ast)
-                                , kwarg_specs
-                                , flag_specs
-                                , (steps.conj step_rec)
-                        (list :kwarg (Symbol var_sym) type_expr ..extra)
-                            def var_name (var_sym.name)
-                            def tinfo (classify_type type_expr)
-                            def es (extract_opts extra)
-                            def long_opt (lookup_entry es :long)
-                            def short_opt (lookup_entry es :short)
-                            def desc_expr ((lookup_entry es :desc).unwrap_or "")
-                            def def_opt (lookup_entry es :default)
-                            def long_expr (opt_str_ast long_opt)
-                            def short_expr (opt_str_ast short_opt)
-                            def label_str (kwarg_label long_opt short_opt var_name)
-                            def required (and ((tinfo :optional).not) ((def_opt.some?).not))
-                            def def_doc (def_doc_ast def_opt)
-                            def decoder (kwarg_decoder (tinfo :kind) var_name label_str def_opt)
-                            def spec_ast `(~make_kwarg_spec ~var_name ~(tinfo :type_name) ~long_expr ~short_expr ~desc_expr ~required ~def_doc ~(tinfo :repeatable))
-                            def val_sym (gensym var_name)
-                            def step_rec {:mode :decode :val_sym val_sym :expr decoder}
-                            parse_clauses tail doc_expr arg_idx
-                                , (param_syms.conj var_sym)
-                                , (param_types.conj (tinfo :anno))
-                                , arg_specs
-                                , (kwarg_specs.conj spec_ast)
-                                , flag_specs
-                                , (steps.conj step_rec)
-                        (list :flag (Symbol var_sym) ..extra)
-                            def var_name (var_sym.name)
-                            def es (extract_opts extra)
-                            def long_expr (opt_str_ast (lookup_entry es :long))
-                            def short_expr (opt_str_ast (lookup_entry es :short))
-                            def desc_expr ((lookup_entry es :desc).unwrap_or "")
-                            def spec_ast `(~make_flag_spec ~var_name ~long_expr ~short_expr ~desc_expr)
-                            def val_sym (gensym var_name)
-                            def step_rec {:mode :flag :val_sym val_sym :expr `(~flag_bool ~in_sym ~var_name)}
-                            parse_clauses tail doc_expr arg_idx
-                                , (param_syms.conj var_sym)
-                                , (param_types.conj 'Bool)
-                                , arg_specs
-                                , kwarg_specs
-                                , (flag_specs.conj spec_ast)
-                                , (steps.conj step_rec)
-                        _
-                            parse_clauses tail doc_expr arg_idx param_syms param_types arg_specs kwarg_specs flag_specs steps
-                    {:doc doc_expr
-                     :param_syms param_syms
-                     :param_types param_types
-                     :arg_specs arg_specs
-                     :kwarg_specs kwarg_specs
-                     :flag_specs flag_specs
-                     :steps steps
-                     :body rest}
+                Ok {
+                    :param_syms param_syms
+                    :param_types param_types
+                    :arg_specs arg_specs
+                    :kwarg_specs kwarg_specs
+                    :flag_specs flag_specs
+                    :steps steps
+                }
+            (list item ..tail)
+                match item
+                    (Vec spec_vec)
+                        def spec_parts (spec_vec.to_list)
+                        match spec_parts
+                            (list (Symbol var_sym) type_expr ..extra)
+                                def opts_res
+                                    match extra
+                                        (list)
+                                            Ok '()
+                                        (list (Struct opts_ast))
+                                            Ok (opts_ast.entries)
+                                        _
+                                            Error (format "parameter '{}' expects [name Type] or [name Type {{...}}]" (var_sym.name))
+                                match opts_res
+                                    (Error err_msg)
+                                        Error err_msg
+                                    (Ok es)
+                                        def var_name (var_sym.name)
+                                        match (validate_opt_keys es var_name)
+                                            (Some err_msg)
+                                                Error err_msg
+                                            None
+                                                def tinfo (classify_type type_expr)
+                                                def kind (:kind tinfo)
+                                                if (kind.= :unknown)
+                                                    Error (format "unsupported type '{}' on parameter '{}'" (:type_name tinfo) var_name)
+                                                    do
+                                                        def long_opt (lookup_entry es :long)
+                                                        def short_opt (lookup_entry es :short)
+                                                        def desc_expr ((lookup_entry es :desc).unwrap_or "")
+                                                        def def_opt (lookup_entry es :default)
+                                                        def default_long (var_name.replace "_" "-")
+                                                        def default_short ((var_name.subs 0 1).unwrap_or "")
+                                                        def val_sym (gensym var_name)
+                                                        cond
+                                                            (kind.= :bool)
+                                                                if (def_opt.some?)
+                                                                    Error (format "Bool flag '{}' does not accept :default (flags always default to false)" var_name)
+                                                                    match (resolve_str_opt long_opt default_long ":long" var_name)
+                                                                        (Error err_msg)
+                                                                            Error err_msg
+                                                                        (Ok long_str)
+                                                                            match (resolve_str_opt short_opt default_short ":short" var_name)
+                                                                                (Error err_msg)
+                                                                                    Error err_msg
+                                                                                (Ok short_str)
+                                                                                    def spec_ast `(~make_flag_spec ~var_name ~long_str ~short_str ~desc_expr)
+                                                                                    def step_rec {:mode :flag :val_sym val_sym :expr `(~flag_bool ~in_sym ~var_name)}
+                                                                                    parse_params tail arg_idx
+                                                                                        , (param_syms.conj var_sym)
+                                                                                        , (param_types.conj 'Bool)
+                                                                                        , arg_specs
+                                                                                        , kwarg_specs
+                                                                                        , (flag_specs.conj spec_ast)
+                                                                                        , (steps.conj step_rec)
+                                                            (and (:optional tinfo) (def_opt.some?))
+                                                                Error (format "parameter '{}' of type {} cannot specify :default" var_name (:type_name tinfo))
+                                                            (or (long_opt.some?) (short_opt.some?))
+                                                                match (resolve_str_opt long_opt default_long ":long" var_name)
+                                                                    (Error err_msg)
+                                                                        Error err_msg
+                                                                    (Ok long_str)
+                                                                        match (resolve_str_opt short_opt default_short ":short" var_name)
+                                                                            (Error err_msg)
+                                                                                Error err_msg
+                                                                            (Ok short_str)
+                                                                                def label_str (format "--{}" long_str)
+                                                                                def required (and ((:optional tinfo).not) ((def_opt.some?).not))
+                                                                                def def_doc (def_doc_ast def_opt)
+                                                                                def decoder (kwarg_decoder kind var_name label_str def_opt)
+                                                                                def spec_ast `(~make_kwarg_spec ~var_name ~(:type_name tinfo) ~long_str ~short_str ~desc_expr ~required ~def_doc ~(:repeatable tinfo))
+                                                                                def step_rec {:mode :decode :val_sym val_sym :expr decoder}
+                                                                                parse_params tail arg_idx
+                                                                                    , (param_syms.conj var_sym)
+                                                                                    , (param_types.conj (:anno tinfo))
+                                                                                    , arg_specs
+                                                                                    , (kwarg_specs.conj spec_ast)
+                                                                                    , flag_specs
+                                                                                    , (steps.conj step_rec)
+                                                            else
+                                                                def required (and ((:optional tinfo).not) ((def_opt.some?).not))
+                                                                def def_doc (def_doc_ast def_opt)
+                                                                def decoder (arg_decoder kind arg_idx var_name def_opt)
+                                                                def spec_ast `(~make_arg_spec ~var_name ~(:type_name tinfo) ~desc_expr ~required ~def_doc ~(:variadic tinfo))
+                                                                def step_rec {:mode :decode :val_sym val_sym :expr decoder}
+                                                                parse_params tail (arg_idx.+ 1)
+                                                                    , (param_syms.conj var_sym)
+                                                                    , (param_types.conj (:anno tinfo))
+                                                                    , (arg_specs.conj spec_ast)
+                                                                    , kwarg_specs
+                                                                    , flag_specs
+                                                                    , (steps.conj step_rec)
+                            _
+                                Error "each parameter must be [name Type] or [name Type {...}]"
+                    _
+                        Error "each parameter must be [name Type] or [name Type {...}]"
 
-    def parsed (parse_clauses clauses "" 0 [] [] [] [] [] [])
-    def doc_expr (parsed :doc)
-    def param_syms ((parsed :param_syms).to_list)
-    def param_types ((parsed :param_types).to_list)
-    def arg_specs ((parsed :arg_specs).to_list)
-    def kwarg_specs ((parsed :kwarg_specs).to_list)
-    def flag_specs ((parsed :flag_specs).to_list)
-    def steps ((parsed :steps).to_list)
-    def body (parsed :body)
-    def final_body
-        if (body.empty?)
-            '((Ok Nil))
-            body
-
-    def val_syms (steps.map (fn [s] (s :val_sym)))
-    def body_fn_sym (gensym "task_body")
-    def inner_call `(~wrap_task_result (~body_fn_sym ~..val_syms))
-
-    anno build_invoke_body [(List {:mode Keyword :val_sym Symbol :expr Expr})] Expr
-    defn build_invoke_body [st]
-        match st
-            (list)
-                inner_call
-            (list s ..rest)
-                def next_expr (build_invoke_body rest)
-                def vsym (s :val_sym)
-                def dexpr (s :expr)
-                if ((s :mode).= :flag)
-                    `(let [~vsym ~dexpr] ~next_expr)
-                    `(~bind_decode ~dexpr (fn [~vsym] ~next_expr))
-
-    def invoke_body (build_invoke_body steps)
+    def doc_str (&doc.unwrap_or "")
     def name_str
         match name
             (Symbol s)
@@ -272,9 +249,50 @@ defmacro deftask [name ..clauses]
                 name.to_str
     def meta_sym (Symbol ("__task_".concat name_str))
 
-    `(def ~meta_sym
-        (~make_task ~name_str ~doc_expr [~..arg_specs] [~..kwarg_specs] [~..flag_specs]
-            (fn [~in_sym]
-                (anno ~body_fn_sym [~..param_types] ~TaskResult)
-                (defn ~body_fn_sym [~..param_syms] ~..final_body)
-                ~invoke_body)))
+    def parsed_res
+        match params
+            (Vec param_vec)
+                parse_params (param_vec.to_list) 0 [] [] [] [] [] []
+            _
+                Error "deftask expects a parameter vector [...]"
+
+    match parsed_res
+        (Error err_msg)
+            `(def ~meta_sym (~make_invalid_task ~name_str ~doc_str ~err_msg))
+        (Ok parsed)
+            def param_syms ((:param_syms parsed).to_list)
+            def param_types ((:param_types parsed).to_list)
+            def arg_specs ((:arg_specs parsed).to_list)
+            def kwarg_specs ((:kwarg_specs parsed).to_list)
+            def flag_specs ((:flag_specs parsed).to_list)
+            def steps ((:steps parsed).to_list)
+            def final_body
+                if (body.empty?)
+                    '((Ok Nil))
+                    body
+
+            def val_syms (steps.map (fn [s] (:val_sym s)))
+            def inner_call `(~wrap_task_result (~name ~..val_syms))
+
+            anno build_invoke_body [(List {:mode Keyword :val_sym Symbol :expr Expr})] Expr
+            defn build_invoke_body [st]
+                match st
+                    (list)
+                        inner_call
+                    (list s ..rest)
+                        def next_expr (build_invoke_body rest)
+                        def vsym (:val_sym s)
+                        def dexpr (:expr s)
+                        if ((:mode s).= :flag)
+                            `(let [~vsym ~dexpr] ~next_expr)
+                            `(~bind_decode ~dexpr (fn [~vsym] ~next_expr))
+
+            def invoke_body (build_invoke_body steps)
+
+            `(do
+                (anno ~name [~..param_types] ~TaskResult)
+                (defn ~name [~..param_syms] ~..final_body)
+                (def ~meta_sym
+                    (~make_task ~name_str ~doc_str [~..arg_specs] [~..kwarg_specs] [~..flag_specs]
+                        (fn [~in_sym]
+                            ~invoke_body))))

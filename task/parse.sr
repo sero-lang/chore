@@ -1,4 +1,4 @@
-; Schema-aware CLI argv parser and typed parameter decoders for lake.
+; Schema validation, CLI argv parser, and typed parameter decoders for lake.
 
 anno usage_failure [Str] TaskFailure
 defn usage_failure [msg]
@@ -20,13 +20,9 @@ defn find_kwarg_by_long [specs target]
             None
                 None
             (Some spec)
-                match (spec :long)
-                    (Some l)
-                        if (l.= target)
-                            Some spec
-                            go (i.+ 1)
-                    None
-                        go (i.+ 1)
+                if ((:long spec).= target)
+                    Some spec
+                    go (i.+ 1)
     go 0
 
 anno find_kwarg_by_short [(Vec KwargSpec) Str] (Option KwargSpec)
@@ -37,13 +33,9 @@ defn find_kwarg_by_short [specs target]
             None
                 None
             (Some spec)
-                match (spec :short)
-                    (Some s)
-                        if (s.= target)
-                            Some spec
-                            go (i.+ 1)
-                    None
-                        go (i.+ 1)
+                if ((:short spec).= target)
+                    Some spec
+                    go (i.+ 1)
     go 0
 
 anno find_flag_by_long [(Vec FlagSpec) Str] (Option FlagSpec)
@@ -54,13 +46,9 @@ defn find_flag_by_long [specs target]
             None
                 None
             (Some spec)
-                match (spec :long)
-                    (Some l)
-                        if (l.= target)
-                            Some spec
-                            go (i.+ 1)
-                    None
-                        go (i.+ 1)
+                if ((:long spec).= target)
+                    Some spec
+                    go (i.+ 1)
     go 0
 
 anno find_flag_by_short [(Vec FlagSpec) Str] (Option FlagSpec)
@@ -71,25 +59,102 @@ defn find_flag_by_short [specs target]
             None
                 None
             (Some spec)
-                match (spec :short)
-                    (Some s)
-                        if (s.= target)
-                            Some spec
-                            go (i.+ 1)
-                    None
-                        go (i.+ 1)
+                if ((:short spec).= target)
+                    Some spec
+                    go (i.+ 1)
     go 0
 
 anno has_variadic_arg? [(Vec ArgSpec)] Bool
 defn has_variadic_arg? [specs]
-    specs.reduce false (fn [acc spec] (or acc (spec :variadic)))
+    specs.reduce false (fn [acc spec] (or acc (:variadic spec)))
+
+; --- Schema validation ---
+
+anno check_variadic_position [Str (Vec ArgSpec)] (Result Nil Str)
+defn check_variadic_position [task_name arg_specs]
+    def n (arg_specs.count)
+    anno go [Int] (Result Nil Str)
+    defn go [i]
+        match (arg_specs.nth i)
+            None
+                Ok Nil
+            (Some spec)
+                if (and (:variadic spec) (i.< (n.- 1)))
+                    Error (format "task '{}': variadic argument '{}' must be the last positional argument" task_name (:name spec))
+                    go (i.+ 1)
+    go 0
+
+anno check_option_flags [Str (Vec [Str Str Str])] (Result Nil Str)
+defn check_option_flags [task_name entries]
+    anno go [Int (Map Str Str) (Map Str Str)] (Result Nil Str)
+    defn go [i seen_longs seen_shorts]
+        match (entries.nth i)
+            None
+                Ok Nil
+            (Some [p_name long_name short_name])
+                cond
+                    (or (long_name.empty?) (long_name.starts_with? "-"))
+                        Error (format "task '{}': invalid long flag '{}' on '{}'" task_name long_name p_name)
+                    (long_name.= "help")
+                        Error (format "task '{}': long flag '--help' on '{}' conflicts with built-in help flag" task_name p_name)
+                    ((seen_longs.get long_name).some?)
+                        let [prev ((seen_longs.get long_name).unwrap_or "")]
+                            Error (format "task '{}': duplicate long flag '--{}' (used by '{}' and '{}')" task_name long_name prev p_name)
+                    (or (((short_name.count).= 1).not) (short_name.= "-"))
+                        Error (format "task '{}': short flag '{}' on '{}' must be a single character" task_name short_name p_name)
+                    (short_name.= "h")
+                        Error (format "task '{}': short flag '-h' on '{}' conflicts with built-in help flag" task_name p_name)
+                    ((seen_shorts.get short_name).some?)
+                        let [prev ((seen_shorts.get short_name).unwrap_or "")]
+                            Error (format "task '{}': duplicate short flag '-{}' (used by '{}' and '{}')" task_name short_name prev p_name)
+                    else
+                        go (i.+ 1) (seen_longs.assoc long_name p_name) (seen_shorts.assoc short_name p_name)
+    go 0 ((Map Str Str).empty) ((Map Str Str).empty)
+
+;; Validates a task's CLI schema (macro errors, variadic arg ordering, and short/long flag collisions).
+anno validate_task [Task] (Result Nil Str)
+defn validate_task [task]
+    def task_name (:name task)
+    match (:schema_error task)
+        (Some msg)
+            Error (format "task '{}': {}" task_name msg)
+        None
+            match (check_variadic_position task_name (:args task))
+                (Error msg)
+                    Error msg
+                (Ok _)
+                    def kw_entries ((:kwargs task).map (fn [k] [(:name k) (:long k) (:short k)]))
+                    def fl_entries ((:flags task).map (fn [f] [(:name f) (:long f) (:short f)]))
+                    check_option_flags task_name (kw_entries.concat fl_entries)
+
+;; Validates every task registered in app (including duplicate task names and flag collisions).
+anno validate_app [App] (Result Nil Str)
+defn validate_app [app]
+    def ts (:tasks app)
+    anno go [Int (Map Str Bool)] (Result Nil Str)
+    defn go [i seen_tasks]
+        match (ts.nth i)
+            None
+                Ok Nil
+            (Some t)
+                def tname (:name t)
+                if (seen_tasks.has? tname)
+                    Error (format "duplicate task name '{}'" tname)
+                    match (validate_task t)
+                        (Error msg)
+                            Error msg
+                        (Ok _)
+                            go (i.+ 1) (seen_tasks.assoc tname true)
+    go 0 ((Map Str Bool).empty)
+
+; --- Schema-aware CLI argv parser ---
 
 ;; Parses task-specific argv tokens against task's arg, kwarg, and flag schemas.
 anno parse_task_argv [Task (Vec Str)] (Result ParseOutcome TaskFailure)
 defn parse_task_argv [task raw]
-    def arg_specs (task :args)
-    def kw_specs (task :kwargs)
-    def fl_specs (task :flags)
+    def arg_specs (:args task)
+    def kw_specs (:kwargs task)
+    def fl_specs (:flags task)
 
     anno parse_cluster [Str Int (Vec Str)] (Result (Vec Str) TaskFailure)
     defn parse_cluster [s j acc]
@@ -105,7 +170,7 @@ defn parse_task_argv [task raw]
                             (Some _)
                                 Error (usage_failure (format "option -{} requires a value and cannot be clustered" ch))
                     (Some spec)
-                        parse_cluster s (j.+ 1) (acc.conj (spec :name))
+                        parse_cluster s (j.+ 1) (acc.conj (:name spec))
 
     anno finish [(Vec Str) (Vec [Str Str]) (Vec Str)] (Result ParseOutcome TaskFailure)
     defn finish [pos kw fl]
@@ -142,9 +207,9 @@ defn parse_task_argv [task raw]
                                                         None
                                                             Error (usage_failure (format "option --{} requires a value" long_rest))
                                                         (Some v)
-                                                            step (i.+ 2) pos (kw.conj [(spec :name) v]) fl
+                                                            step (i.+ 2) pos (kw.conj [(:name spec) v]) fl
                                         (Some spec)
-                                            step (i.+ 1) pos kw (fl.conj (spec :name))
+                                            step (i.+ 1) pos kw (fl.conj (:name spec))
                                 (Some [k v])
                                     match (find_kwarg_by_long kw_specs k)
                                         None
@@ -154,7 +219,7 @@ defn parse_task_argv [task raw]
                                                 (Some _)
                                                     Error (usage_failure (format "flag --{} does not take a value" k))
                                         (Some spec)
-                                            step (i.+ 1) pos (kw.conj [(spec :name) v]) fl
+                                            step (i.+ 1) pos (kw.conj [(:name spec) v]) fl
                     (and (tok.starts_with? "-") ((tok.= "-").not))
                         let [short_rest (tok.trim_prefix "-")]
                             if (starts_with_digit? short_rest)
@@ -172,9 +237,9 @@ defn parse_task_argv [task raw]
                                                                 None
                                                                     Error (usage_failure (format "option -{} requires a value" short_rest))
                                                                 (Some v)
-                                                                    step (i.+ 2) pos (kw.conj [(spec :name) v]) fl
+                                                                    step (i.+ 2) pos (kw.conj [(:name spec) v]) fl
                                                 (Some spec)
-                                                    step (i.+ 1) pos kw (fl.conj (spec :name))
+                                                    step (i.+ 1) pos kw (fl.conj (:name spec))
                                             match (parse_cluster short_rest 0 fl)
                                                 (Error e)
                                                     Error e
@@ -189,7 +254,7 @@ defn parse_task_argv [task raw]
                                                     (Some _)
                                                         Error (usage_failure (format "flag -{} does not take a value" k))
                                             (Some spec)
-                                                step (i.+ 1) pos (kw.conj [(spec :name) v]) fl
+                                                step (i.+ 1) pos (kw.conj [(:name spec) v]) fl
                     else
                         step (i.+ 1) (pos.conj tok) kw fl
 
@@ -226,7 +291,7 @@ defn parse_int_vec [xs label]
 
 anno arg_str [ParsedInput Int Str] (Result Str TaskFailure)
 defn arg_str [input idx name]
-    match ((input :args).nth idx)
+    match ((:args input).nth idx)
         None
             Error (usage_failure (format "missing required argument <{}>" name))
         (Some v)
@@ -234,11 +299,11 @@ defn arg_str [input idx name]
 
 anno arg_str_default [ParsedInput Int Str Str] (Result Str TaskFailure)
 defn arg_str_default [input idx _ def_val]
-    Ok (((input :args).nth idx).unwrap_or def_val)
+    Ok (((:args input).nth idx).unwrap_or def_val)
 
 anno arg_int [ParsedInput Int Str] (Result Int TaskFailure)
 defn arg_int [input idx name]
-    match ((input :args).nth idx)
+    match ((:args input).nth idx)
         None
             Error (usage_failure (format "missing required argument <{}>" name))
         (Some raw)
@@ -250,7 +315,7 @@ defn arg_int [input idx name]
 
 anno arg_int_default [ParsedInput Int Str Int] (Result Int TaskFailure)
 defn arg_int_default [input idx name def_val]
-    match ((input :args).nth idx)
+    match ((:args input).nth idx)
         None
             Ok def_val
         (Some raw)
@@ -262,11 +327,11 @@ defn arg_int_default [input idx name def_val]
 
 anno arg_option_str [ParsedInput Int] (Result (Option Str) TaskFailure)
 defn arg_option_str [input idx]
-    Ok ((input :args).nth idx)
+    Ok ((:args input).nth idx)
 
 anno arg_option_int [ParsedInput Int Str] (Result (Option Int) TaskFailure)
 defn arg_option_int [input idx name]
-    match ((input :args).nth idx)
+    match ((:args input).nth idx)
         None
             Ok None
         (Some raw)
@@ -278,15 +343,15 @@ defn arg_option_int [input idx name]
 
 anno arg_vec_str [ParsedInput Int] (Result (Vec Str) TaskFailure)
 defn arg_vec_str [input idx]
-    Ok ((input :args).drop idx)
+    Ok ((:args input).drop idx)
 
 anno arg_vec_int [ParsedInput Int Str] (Result (Vec Int) TaskFailure)
 defn arg_vec_int [input idx name]
-    parse_int_vec ((input :args).drop idx) (format "<{}>" name)
+    parse_int_vec ((:args input).drop idx) (format "<{}>" name)
 
 anno kwarg_str [ParsedInput Str Str] (Result Str TaskFailure)
 defn kwarg_str [input key label]
-    match (lookup_kwarg_last (input :kwargs) key)
+    match (lookup_kwarg_last (:kwargs input) key)
         None
             Error (usage_failure (format "missing required option {}" label))
         (Some v)
@@ -294,11 +359,11 @@ defn kwarg_str [input key label]
 
 anno kwarg_str_default [ParsedInput Str Str] (Result Str TaskFailure)
 defn kwarg_str_default [input key def_val]
-    Ok ((lookup_kwarg_last (input :kwargs) key).unwrap_or def_val)
+    Ok ((lookup_kwarg_last (:kwargs input) key).unwrap_or def_val)
 
 anno kwarg_int [ParsedInput Str Str] (Result Int TaskFailure)
 defn kwarg_int [input key label]
-    match (lookup_kwarg_last (input :kwargs) key)
+    match (lookup_kwarg_last (:kwargs input) key)
         None
             Error (usage_failure (format "missing required option {}" label))
         (Some raw)
@@ -310,7 +375,7 @@ defn kwarg_int [input key label]
 
 anno kwarg_int_default [ParsedInput Str Str Int] (Result Int TaskFailure)
 defn kwarg_int_default [input key label def_val]
-    match (lookup_kwarg_last (input :kwargs) key)
+    match (lookup_kwarg_last (:kwargs input) key)
         None
             Ok def_val
         (Some raw)
@@ -322,11 +387,11 @@ defn kwarg_int_default [input key label def_val]
 
 anno kwarg_option_str [ParsedInput Str] (Result (Option Str) TaskFailure)
 defn kwarg_option_str [input key]
-    Ok (lookup_kwarg_last (input :kwargs) key)
+    Ok (lookup_kwarg_last (:kwargs input) key)
 
 anno kwarg_option_int [ParsedInput Str Str] (Result (Option Int) TaskFailure)
 defn kwarg_option_int [input key label]
-    match (lookup_kwarg_last (input :kwargs) key)
+    match (lookup_kwarg_last (:kwargs input) key)
         None
             Ok None
         (Some raw)
@@ -338,15 +403,15 @@ defn kwarg_option_int [input key label]
 
 anno kwarg_vec_str [ParsedInput Str] (Result (Vec Str) TaskFailure)
 defn kwarg_vec_str [input key]
-    Ok (lookup_kwarg_all (input :kwargs) key)
+    Ok (lookup_kwarg_all (:kwargs input) key)
 
 anno kwarg_vec_int [ParsedInput Str Str] (Result (Vec Int) TaskFailure)
 defn kwarg_vec_int [input key label]
-    parse_int_vec (lookup_kwarg_all (input :kwargs) key) label
+    parse_int_vec (lookup_kwarg_all (:kwargs input) key) label
 
 anno flag_bool [ParsedInput Str] Bool
 defn flag_bool [input key]
-    (input :flags).reduce false (fn [acc item] (or acc (item.= key)))
+    (:flags input).reduce false (fn [acc item] (or acc (item.= key)))
 
 anno bind_decode [(Result a TaskFailure) (Fn [a] (Result Nil TaskFailure))] (Result Nil TaskFailure)
 defn bind_decode [res cont]

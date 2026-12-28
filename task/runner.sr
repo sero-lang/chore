@@ -12,7 +12,7 @@ defn find_task [ts name]
             None
                 None
             (Some t)
-                if ((t :name).= name)
+                if ((:name t).= name)
                     Some t
                     go (i.+ 1)
     go 0
@@ -25,7 +25,7 @@ defn dispatch_task [app task task_argv]
             DispatchResult {
                 :code 2
                 :stdout ""
-                :stderr (format "error: {}\n\n{}" (f :message) (format_task_help app task))
+                :stderr (format "error: {}\n\n{}" (:message f) (format_task_help app task))
             }
         (Ok HelpRequested)
             DispatchResult {
@@ -34,89 +34,81 @@ defn dispatch_task [app task task_argv]
                 :stderr ""
             }
         (Ok (Parsed parsed))
-            match ((task :invoke) parsed)
+            match ((:invoke task) parsed)
                 (Error f)
-                    match (f :kind)
+                    match (:kind f)
                         UsageFailure
                             DispatchResult {
                                 :code 2
                                 :stdout ""
-                                :stderr (format "error: {}\n\n{}" (f :message) (format_task_help app task))
+                                :stderr (format "error: {}\n\n{}" (:message f) (format_task_help app task))
                             }
                         RuntimeFailure
                             DispatchResult {
                                 :code 1
                                 :stdout ""
-                                :stderr (format "error: {}\n" (f :message))
+                                :stderr (format "error: {}\n" (:message f))
                             }
                 (Ok _)
                     DispatchResult {:code 0 :stdout "" :stderr ""}
 
-;; Purely dispatches raw CLI argv against app (--help, --list, help <task>, default task, or <task>).
+;; Purely dispatches raw CLI argv against app (--help, --list, help <task>, or <task>).
 anno dispatch [App (Vec Str)] DispatchResult
 defn dispatch [app raw]
-    match (raw.nth 0)
-        None
-            match (app :default)
+    match (validate_app app)
+        (Error msg)
+            DispatchResult {:code 2 :stdout "" :stderr (format "error: {}\n" msg)}
+        (Ok _)
+            match (raw.nth 0)
                 None
                     DispatchResult {:code 0 :stdout (format_help app) :stderr ""}
-                (Some def_name)
-                    match (find_task (app :tasks) def_name)
-                        None
-                            DispatchResult {
-                                :code 2
-                                :stdout ""
-                                :stderr (format "unknown default task: {}\nRun with --list to see available tasks.\n" def_name)
-                            }
-                        (Some t)
-                            dispatch_task app t []
-        (Some first)
-            cond
-                (or (first.= "-h") (first.= "--help"))
-                    DispatchResult {:code 0 :stdout (format_help app) :stderr ""}
-                (or (first.= "-l") (first.= "--list"))
-                    DispatchResult {:code 0 :stdout (format_list app) :stderr ""}
-                (first.= "help")
-                    match (raw.nth 1)
-                        None
+                (Some first)
+                    cond
+                        (or (first.= "-h") (first.= "--help"))
                             DispatchResult {:code 0 :stdout (format_help app) :stderr ""}
-                        (Some target)
-                            match (find_task (app :tasks) target)
+                        (or (first.= "-l") (first.= "--list"))
+                            DispatchResult {:code 0 :stdout (format_list app) :stderr ""}
+                        (first.= "help")
+                            match (raw.nth 1)
                                 None
-                                    DispatchResult {
-                                        :code 2
-                                        :stdout ""
-                                        :stderr (format "unknown task: {}\nRun with --list to see available tasks.\n" target)
-                                    }
+                                    DispatchResult {:code 0 :stdout (format_help app) :stderr ""}
+                                (Some target)
+                                    match (find_task (:tasks app) target)
+                                        None
+                                            DispatchResult {
+                                                :code 2
+                                                :stdout ""
+                                                :stderr (format "unknown task: {}\nRun with --list to see available tasks.\n" target)
+                                            }
+                                        (Some t)
+                                            DispatchResult {:code 0 :stdout (format_task_help app t) :stderr ""}
+                        else
+                            match (find_task (:tasks app) first)
+                                None
+                                    if (first.starts_with? "-")
+                                        DispatchResult {
+                                            :code 2
+                                            :stdout ""
+                                            :stderr (format "unknown global option: {}\n\n{}" first (format_help app))
+                                        }
+                                        DispatchResult {
+                                            :code 2
+                                            :stdout ""
+                                            :stderr (format "unknown task: {}\nRun with --list to see available tasks.\n" first)
+                                        }
                                 (Some t)
-                                    DispatchResult {:code 0 :stdout (format_task_help app t) :stderr ""}
-                else
-                    match (find_task (app :tasks) first)
-                        None
-                            if (first.starts_with? "-")
-                                DispatchResult {
-                                    :code 2
-                                    :stdout ""
-                                    :stderr (format "unknown global option: {}\n\n{}" first (format_help app))
-                                }
-                                DispatchResult {
-                                    :code 2
-                                    :stdout ""
-                                    :stderr (format "unknown task: {}\nRun with --list to see available tasks.\n" first)
-                                }
-                        (Some t)
-                            dispatch_task app t (raw.drop 1)
+                                    dispatch_task app t (raw.drop 1)
 
 ;; Dispatches process argv (`core/os/args`) against app, prints output, and exits on non-zero status.
 anno run_app [App] Nil
 defn run_app [app]
     let [res (dispatch app (os/args))]
-        if (((res :stdout).empty?).not)
-            print (res :stdout)
+        if (((:stdout res).empty?).not)
+            print (:stdout res)
             Nil
-        if (((res :stderr).empty?).not)
-            eprint (res :stderr)
+        if (((:stderr res).empty?).not)
+            eprint (:stderr res)
             Nil
-        if (((res :code).= 0).not)
-            os/exit (res :code)
+        if (((:code res).= 0).not)
+            os/exit (:code res)
             Nil

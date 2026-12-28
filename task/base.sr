@@ -35,10 +35,10 @@ derive [Eq ToStr]
         :name Str
         ;; Display name of the option's type (e.g. "Int", "(Option Str)").
         :type_name Str
-        ;; Optional long flag name without leading `--`.
-        :long (Option Str)
-        ;; Optional single-character short flag name without leading `-`.
-        :short (Option Str)
+        ;; Long flag name without leading `--`.
+        :long Str
+        ;; Single-character short flag name without leading `-`.
+        :short Str
         ;; Short help description.
         :desc Str
         ;; Whether the option must be supplied on the CLI.
@@ -54,10 +54,10 @@ derive [Eq ToStr]
     struct FlagSpec {
         ;; Internal variable/parameter name.
         :name Str
-        ;; Optional long flag name without leading `--`.
-        :long (Option Str)
-        ;; Optional single-character short flag name without leading `-`.
-        :short (Option Str)
+        ;; Long flag name without leading `--`.
+        :long Str
+        ;; Single-character short flag name without leading `-`.
+        :short Str
         ;; Short help description.
         :desc Str
     }
@@ -100,6 +100,8 @@ struct Task {
     :kwargs (Vec KwargSpec)
     ;; Boolean flag specifications.
     :flags (Vec FlagSpec)
+    ;; Optional macro-time schema error reported during task validation.
+    :schema_error (Option Str)
     ;; Decodes ParsedInput and executes the task body.
     :invoke (Fn [ParsedInput] (Result Nil TaskFailure))
 }
@@ -110,8 +112,6 @@ struct App {
     :name Str
     ;; Optional application description printed at the top of --help.
     :desc Str
-    ;; Optional name of the task run when invoked with no arguments.
-    :default (Option Str)
     ;; Registered tasks in declaration order.
     :tasks (Vec Task)
 }
@@ -142,7 +142,7 @@ defn make_arg_spec [name type_name desc required default_doc variadic]
     }
 
 ;; Constructs a KwargSpec record.
-anno make_kwarg_spec [Str Str (Option Str) (Option Str) Str Bool (Option Str) Bool] KwargSpec
+anno make_kwarg_spec [Str Str Str Str Str Bool (Option Str) Bool] KwargSpec
 defn make_kwarg_spec [name type_name long_name short_name desc required default_doc repeatable]
     KwargSpec {
         :name name
@@ -156,7 +156,7 @@ defn make_kwarg_spec [name type_name long_name short_name desc required default_
     }
 
 ;; Constructs a FlagSpec record.
-anno make_flag_spec [Str (Option Str) (Option Str) Str] FlagSpec
+anno make_flag_spec [Str Str Str Str] FlagSpec
 defn make_flag_spec [name long_name short_name desc]
     FlagSpec {
         :name name
@@ -174,15 +174,28 @@ defn make_task [name doc arg_specs kw_specs fl_specs invoke]
         :args arg_specs
         :kwargs kw_specs
         :flags fl_specs
+        :schema_error None
         :invoke invoke
     }
 
+;; Constructs an invalid Task record that fails schema validation with msg.
+anno make_invalid_task [Str Str Str] Task
+defn make_invalid_task [name doc msg]
+    Task {
+        :name name
+        :doc doc
+        :args []
+        :kwargs []
+        :flags []
+        :schema_error (Some msg)
+        :invoke (fn [_] (Error (TaskFailure {:kind UsageFailure :message msg})))
+    }
+
 ;; Constructs an App record.
-anno make_app [Str Str (Option Str) (Vec Task)] App
-defn make_app [name desc def_task ts]
+anno make_app [Str Str (Vec Task)] App
+defn make_app [name desc ts]
     App {
         :name name
         :desc desc
-        :default def_task
         :tasks ts
     }

@@ -13,14 +13,14 @@ defn format_cmd_token [s]
 
 anno format_cmd_stage [Command] Str
 defn format_cmd_stage [c]
-    (c :args).reduce (format_cmd_token (c :program))
+    (:args c).reduce (format_cmd_token (:program c))
         fn [acc a]
             format "{} {}" acc (format_cmd_token a)
 
 anno format_cmd_chain [Command] Str
 defn format_cmd_chain [c]
     def stage (format_cmd_stage c)
-    match (c :stdin)
+    match (:stdin c)
         (FromPipe up)
             format "{} | {}" (format_cmd_chain up) stage
         _
