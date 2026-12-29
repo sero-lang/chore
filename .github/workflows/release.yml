@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test & Smoke Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Go & Sero tests
+        run: go test ./...
+
+      - name: Standalone binary smoke test
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o "$RUNNER_TEMP/chore" .
+          mkdir -p "$RUNNER_TEMP/smoke"
+          cat <<'EOF' > "$RUNNER_TEMP/smoke/chores.sr"
+          import core/io [println]
+          import chore [defchore]
+
+          ;; Smoke check
+          defchore hello [
+              [who Str {:default "world"}]]
+              println (format "hello {}" who)
+              Ok Nil
+          EOF
+          cd "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/chore" --version
+          OUT=$("$RUNNER_TEMP/chore" hello release)
+          test "$OUT" = "hello release"
+
+  release:
+    name: GoReleaser
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

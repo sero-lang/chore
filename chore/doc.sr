@@ -56,7 +56,7 @@ defn format_help [app]
     def usage (format "Usage:\n  {} <name> [args...] [options...]\n\n" (app_display_name app))
     def chores_body (format_list app)
     def chores_sec (if (chores_body.empty?) "Chores:\n  (none)\n\n" (format "Chores:\n{}\n" chores_body))
-    def globals "Global options:\n  -h, --help    Show help\n  -l, --list    List available chores\n"
+    def globals "Global options:\n  -h, --help       Show help\n  -l, --list       List available chores\n  -V, --version    Show version\n"
     "".join [header usage chores_sec globals]
 
 anno format_arg_usage [(Vec ArgSpec)] Str

@@ -1,13 +1,51 @@
 # chore
 
-A `make`-style task runner written in [`sero`](../sero). Running `chore` executes `./chores.sr` in the current working directory.
+A `make`-style task runner built with [`sero`](https://github.com/sero-lang/sero). `chore` compiles into a single self-contained binary (no separate `sero` installation required) and executes `./chores.sr` in the current working directory.
 
-## Setup
+> **Supported platforms:** Linux and macOS (`amd64`/`arm64`). Windows is not yet supported.
 
-Build and put `sero` on your `PATH`, then symlink `bin/chore` onto your `PATH`:
+## Install
 
-```sh
-ln -s /path/to/chore/bin/chore ~/.local/bin/chore
+### Prebuilt binaries (Linux & macOS)
+
+Download the archive for your OS and architecture (`linux`/`darwin`, `amd64`/`arm64`) from the [GitHub Releases](https://github.com/sero-lang/chore/releases) page, extract `chore`, and place it on your `PATH`:
+
+```bash
+tar -xzf chore_<version>_<os>_<arch>.tar.gz
+chmod +x chore
+mv chore ~/.local/bin/chore
+```
+
+Verify the download checksum against `checksums.txt` from the release page:
+
+```bash
+sha256sum -c checksums.txt --ignore-missing   # Linux
+shasum -a 256 -c checksums.txt --ignore-missing # macOS
+```
+
+On macOS, prebuilt alpha binaries are ad-hoc signed (not Apple-notarized). If downloaded through a browser, clear the quarantine attribute before running:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/chore
+```
+
+### Install from source (Go 1.24+)
+
+```bash
+# Install directly onto PATH ($(go env GOPATH)/bin)
+go install github.com/sero-lang/chore@latest
+
+# Or, from a local checkout:
+go install .
+
+# Or build a static, stripped standalone binary:
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/chore .
+```
+
+### Verify
+
+```bash
+chore --version
 ```
 
 ## Example `chores.sr`
@@ -40,18 +78,23 @@ defchore test []
 - Named options and flags always expose both `--long` and `-short`, defaulting to kebab-case of `name` (`dry_run` → `--dry-run`) and the first character of `name` (`dry_run` → `-d`). Short/long collisions (including with `-h`/`--help`) are rejected.
 - `;;` doc comments directly above `defchore` populate `--list` and `--help`, and each `defchore` also defines a callable top-level `defn` of the same name.
 
-Run from the project directory:
+## Usage
 
-```sh
-chore --list
-chore --help
-chore help build
+Run from any directory containing a `chores.sr`:
+
+```bash
+chore               # print help
+chore --list        # list available chores
+chore --help        # show usage and chores
+chore help build    # show detailed help for a chore
 chore build -o ./mybin
-chore            # prints help
+chore --version     # print version info
 ```
 
-## Running `chore`'s own tests
+## Development
 
-```sh
-sero test
+```bash
+make check          # gofmt + go vet + go test (includes self-hosted chore_test.sr)
+make build          # build standalone binary to dist/chore
+sero test           # run self-hosted Sero tests directly
 ```
