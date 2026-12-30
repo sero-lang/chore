@@ -109,8 +109,40 @@ defchore deploy [
 
 	var stdout, stderr bytes.Buffer
 	code := runCLI([]string{"--list"}, &stdout, &stderr)
-	assert.Equal(t, 2, code)
-	assert.Contains(t, stderr.String(), "duplicate short flag '-t' (used by 'token' and 'tag')")
+	assert.Equal(t, 1, code)
+	assert.Equal(t, "", stdout.String())
+	assert.Contains(t, stderr.String(), "6:6: chore 'deploy': duplicate short flag '-t' (used by 'token' and 'tag')")
+}
+
+func TestEmbeddedChoreCompileTimeMultiMacroErrors(t *testing.T) {
+	workDir := t.TempDir()
+	choresSrc := `import chore [defchore]
+
+defchore broken [
+    [extra (Vec Str)]
+    [after Str]
+    [ratio Float]
+    [loud Bool {:bogus 1 :default true}]
+    [host Str {:long "host"}]]
+    Ok Nil
+`
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "chores.sr"), []byte(choresSrc), 0o644))
+
+	origDir, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(workDir))
+	defer func() { _ = os.Chdir(origDir) }()
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"--list"}, &stdout, &stderr)
+	assert.Equal(t, 1, code)
+	assert.Equal(t, "", stdout.String())
+	out := stderr.String()
+	assert.Contains(t, out, "6:12: chore 'broken': unsupported type 'Float' on parameter 'ratio'")
+	assert.Contains(t, out, "7:17: chore 'broken': unknown option key :bogus on parameter 'loud'")
+	assert.Contains(t, out, "7:35: chore 'broken': Bool flag 'loud' does not accept :default (flags always default to false)")
+	assert.Contains(t, out, "8:6: chore 'broken': short flag '-h' on 'host' conflicts with built-in help flag")
+	assert.Contains(t, out, "4:5: chore 'broken': variadic argument 'extra' must be the last positional argument")
 }
 
 func TestMissingChoresFile(t *testing.T) {

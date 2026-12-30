@@ -1,5 +1,295 @@
 ; Ergonomic function-style `defchore` macro for chores.sr files.
 
+;; Validated parameter descriptor produced during `defchore` macro analysis.
+struct ChoreParamInfo {
+    :var_sym Symbol
+    :var_name Str
+    :kind Keyword
+    :type_name Str
+    :anno Expr
+    :variadic Bool
+    :repeatable Bool
+    :optional Bool
+    :role Keyword
+    :arg_idx Int
+    :long_str Str
+    :short_str Str
+    :desc_expr Expr
+    :def_opt (Option Expr)
+}
+
+anno merr [Str Expr] MacroError
+defn merr [msg at]
+    MacroError {:msg msg :at at}
+
+anno append_opt_err [(Vec MacroError) (Option MacroError)] (Vec MacroError)
+defn append_opt_err [errs opt_err]
+    match opt_err
+        None
+            errs
+        (Some e)
+            errs.conj e
+
+anno lookup_entry [(List [Keyword Expr]) Keyword] (Option Expr)
+defn lookup_entry [entries target]
+    match entries
+        (list)
+            None
+        (list [k v] ..rest)
+            if (k.= target)
+                Some v
+                lookup_entry rest target
+        (list _ ..rest)
+            lookup_entry rest target
+
+anno validate_opt_keys [Str (List [Keyword Expr]) Str (Vec MacroError)] (Vec MacroError)
+defn validate_opt_keys [chore_name entries var_name errs]
+    match entries
+        (list)
+            errs
+        (list [k _] ..rest)
+            if (or (k.= :desc) (or (k.= :default) (or (k.= :long) (k.= :short))))
+                validate_opt_keys chore_name rest var_name errs
+                validate_opt_keys chore_name rest var_name
+                    , (errs.conj (merr (format "chore '{}': unknown option key {} on parameter '{}'" chore_name k var_name) k))
+        (list _ ..rest)
+            validate_opt_keys chore_name rest var_name errs
+
+anno classify_param_type [Expr] {:kind Keyword :type_name Str :anno Expr :variadic Bool :repeatable Bool :optional Bool}
+defn classify_param_type [t]
+    match t
+        'Str
+            {:kind :str :type_name "Str" :anno 'Str :variadic false :repeatable false :optional false}
+        'Int
+            {:kind :int :type_name "Int" :anno 'Int :variadic false :repeatable false :optional false}
+        'Bool
+            {:kind :bool :type_name "Bool" :anno 'Bool :variadic false :repeatable false :optional true}
+        (list 'Option 'Str)
+            {:kind :option_str :type_name "(Option Str)" :anno '(Option Str) :variadic false :repeatable false :optional true}
+        (list 'Option 'Int)
+            {:kind :option_int :type_name "(Option Int)" :anno '(Option Int) :variadic false :repeatable false :optional true}
+        (list 'Vec 'Str)
+            {:kind :vec_str :type_name "(Vec Str)" :anno '(Vec Str) :variadic true :repeatable true :optional true}
+        (list 'Vec 'Int)
+            {:kind :vec_int :type_name "(Vec Int)" :anno '(Vec Int) :variadic true :repeatable true :optional true}
+        _
+            {:kind :unknown :type_name (t.to_str) :anno t :variadic false :repeatable false :optional false}
+
+anno resolve_str_opt [Str (Option Expr) Str Expr Str Str] (Result {:val Str :at Expr} MacroError)
+defn resolve_str_opt [chore_name opt_val fallback fallback_at key_label var_name]
+    match opt_val
+        None
+            Ok {:val fallback :at fallback_at}
+        (Some expr)
+            match expr
+                (Str s)
+                    Ok {:val s :at expr}
+                _
+                    Error (merr (format "chore '{}': {} on parameter '{}' must be a string literal" chore_name key_label var_name) expr)
+
+anno check_long_flag [Str Str Str Expr (Map Str Str)] {:seen (Map Str Str) :err (Option MacroError)}
+defn check_long_flag [chore_name var_name long_str at seen]
+    cond
+        (or (long_str.empty?) (long_str.starts_with? "-"))
+            {:seen seen :err (Some (merr (format "chore '{}': invalid long flag '{}' on '{}'" chore_name long_str var_name) at))}
+        (long_str.= "help")
+            {:seen seen :err (Some (merr (format "chore '{}': long flag '--help' on '{}' conflicts with built-in help flag" chore_name var_name) at))}
+        ((seen.get long_str).some?)
+            let [prev ((seen.get long_str).unwrap_or "")]
+                {:seen seen :err (Some (merr (format "chore '{}': duplicate long flag '--{}' (used by '{}' and '{}')" chore_name long_str prev var_name) at))}
+        else
+            {:seen (seen.assoc long_str var_name) :err None}
+
+anno check_short_flag [Str Str Str Expr (Map Str Str)] {:seen (Map Str Str) :err (Option MacroError)}
+defn check_short_flag [chore_name var_name short_str at seen]
+    cond
+        (or (((short_str.count).= 1).not) (short_str.= "-"))
+            {:seen seen :err (Some (merr (format "chore '{}': short flag '{}' on '{}' must be a single character" chore_name short_str var_name) at))}
+        (short_str.= "h")
+            {:seen seen :err (Some (merr (format "chore '{}': short flag '-h' on '{}' conflicts with built-in help flag" chore_name var_name) at))}
+        ((seen.get short_str).some?)
+            let [prev ((seen.get short_str).unwrap_or "")]
+                {:seen seen :err (Some (merr (format "chore '{}': duplicate short flag '-{}' (used by '{}' and '{}')" chore_name short_str prev var_name) at))}
+        else
+            {:seen (seen.assoc short_str var_name) :err None}
+
+anno check_option_pair [Str Str Expr (Option Expr) (Option Expr) Str Str (Map Str Str) (Map Str Str) (Vec MacroError)] {:long_str Str :short_str Str :seen_longs (Map Str Str) :seen_shorts (Map Str Str) :errs (Vec MacroError)}
+defn check_option_pair [chore_name var_name var_at long_opt short_opt default_long default_short seen_longs seen_shorts errs]
+    def long_step
+        match (resolve_str_opt chore_name long_opt default_long var_at ":long" var_name)
+            (Error e)
+                {:val "" :seen seen_longs :errs (errs.conj e)}
+            (Ok r)
+                def chk (check_long_flag chore_name var_name (:val r) (:at r) seen_longs)
+                {:val (:val r) :seen (:seen chk) :errs (append_opt_err errs (:err chk))}
+    def errs1 (:errs long_step)
+    def short_step
+        match (resolve_str_opt chore_name short_opt default_short var_at ":short" var_name)
+            (Error e)
+                {:val "" :seen seen_shorts :errs (errs1.conj e)}
+            (Ok r)
+                def chk (check_short_flag chore_name var_name (:val r) (:at r) seen_shorts)
+                {:val (:val r) :seen (:seen chk) :errs (append_opt_err errs1 (:err chk))}
+    {
+        :long_str (:val long_step)
+        :short_str (:val short_step)
+        :seen_longs (:seen long_step)
+        :seen_shorts (:seen short_step)
+        :errs (:errs short_step)
+    }
+
+anno check_variadic_positions [Str (Vec {:name Str :variadic Bool :at Expr}) (Vec MacroError)] (Vec MacroError)
+defn check_variadic_positions [chore_name pos_args errs]
+    def n (pos_args.count)
+    anno go [Int (Vec MacroError)] (Vec MacroError)
+    defn go [i acc]
+        match (pos_args.nth i)
+            None
+                acc
+            (Some pa)
+                if (and (:variadic pa) (i.< (n.- 1)))
+                    go (i.+ 1) (acc.conj (merr (format "chore '{}': variadic argument '{}' must be the last positional argument" chore_name (:name pa)) (:at pa)))
+                    go (i.+ 1) acc
+    go 0 errs
+
+anno analyze_params [Str (List Expr) Int (Vec ChoreParamInfo) (Vec {:name Str :variadic Bool :at Expr}) (Map Str Str) (Map Str Str) (Vec MacroError)] {:params (Vec ChoreParamInfo) :pos_args (Vec {:name Str :variadic Bool :at Expr}) :errs (Vec MacroError)}
+defn analyze_params [chore_name rest arg_idx parsed pos_args seen_longs seen_shorts errs]
+    match rest
+        (list)
+            {:params parsed :pos_args pos_args :errs errs}
+        (list item ..tail)
+            match item
+                (Vec spec_vec)
+                    def spec_parts (spec_vec.to_list)
+                    match spec_parts
+                        (list (Symbol var_sym) type_expr ..extra)
+                            def var_name (var_sym.name)
+                            def opts_res
+                                match extra
+                                    (list)
+                                        Ok '()
+                                    (list (Struct opts_ast))
+                                        Ok (opts_ast.entries)
+                                    _
+                                        Error (merr (format "chore '{}': parameter '{}' expects [name Type] or [name Type {{...}}]" chore_name var_name) item)
+                            match opts_res
+                                (Error e)
+                                    analyze_params chore_name tail arg_idx parsed pos_args seen_longs seen_shorts (errs.conj e)
+                                (Ok es)
+                                    def errs1 (validate_opt_keys chore_name es var_name errs)
+                                    def tinfo (classify_param_type type_expr)
+                                    def kind (:kind tinfo)
+                                    if (kind.= :unknown)
+                                        analyze_params chore_name tail arg_idx parsed pos_args seen_longs seen_shorts
+                                            , (errs1.conj (merr (format "chore '{}': unsupported type '{}' on parameter '{}'" chore_name (:type_name tinfo) var_name) type_expr))
+                                        do
+                                            def long_opt (lookup_entry es :long)
+                                            def short_opt (lookup_entry es :short)
+                                            def desc_expr ((lookup_entry es :desc).unwrap_or "")
+                                            def def_opt (lookup_entry es :default)
+                                            def default_long (var_name.replace "_" "-")
+                                            def default_short ((var_name.subs 0 1).unwrap_or "")
+                                            def errs2
+                                                match def_opt
+                                                    None
+                                                        errs1
+                                                    (Some def_expr)
+                                                        cond
+                                                            (kind.= :bool)
+                                                                errs1.conj (merr (format "chore '{}': Bool flag '{}' does not accept :default (flags always default to false)" chore_name var_name) def_expr)
+                                                            (:optional tinfo)
+                                                                errs1.conj (merr (format "chore '{}': parameter '{}' of type {} cannot specify :default" chore_name var_name (:type_name tinfo)) def_expr)
+                                                            else
+                                                                errs1
+                                            cond
+                                                (kind.= :bool)
+                                                    let [checked (check_option_pair chore_name var_name var_sym long_opt short_opt default_long default_short seen_longs seen_shorts errs2)
+                                                         pinfo (ChoreParamInfo {
+                                                             :var_sym var_sym
+                                                             :var_name var_name
+                                                             :kind kind
+                                                             :type_name (:type_name tinfo)
+                                                             :anno (:anno tinfo)
+                                                             :variadic false
+                                                             :repeatable false
+                                                             :optional true
+                                                             :role :flag
+                                                             :arg_idx arg_idx
+                                                             :long_str (:long_str checked)
+                                                             :short_str (:short_str checked)
+                                                             :desc_expr desc_expr
+                                                             :def_opt None
+                                                         })]
+                                                        analyze_params chore_name tail arg_idx (parsed.conj pinfo) pos_args (:seen_longs checked) (:seen_shorts checked) (:errs checked)
+                                                (or (long_opt.some?) (short_opt.some?))
+                                                    let [checked (check_option_pair chore_name var_name var_sym long_opt short_opt default_long default_short seen_longs seen_shorts errs2)
+                                                         pinfo (ChoreParamInfo {
+                                                             :var_sym var_sym
+                                                             :var_name var_name
+                                                             :kind kind
+                                                             :type_name (:type_name tinfo)
+                                                             :anno (:anno tinfo)
+                                                             :variadic (:variadic tinfo)
+                                                             :repeatable (:repeatable tinfo)
+                                                             :optional (:optional tinfo)
+                                                             :role :kwarg
+                                                             :arg_idx arg_idx
+                                                             :long_str (:long_str checked)
+                                                             :short_str (:short_str checked)
+                                                             :desc_expr desc_expr
+                                                             :def_opt def_opt
+                                                         })]
+                                                        analyze_params chore_name tail arg_idx (parsed.conj pinfo) pos_args (:seen_longs checked) (:seen_shorts checked) (:errs checked)
+                                                else
+                                                    let [pinfo (ChoreParamInfo {
+                                                             :var_sym var_sym
+                                                             :var_name var_name
+                                                             :kind kind
+                                                             :type_name (:type_name tinfo)
+                                                             :anno (:anno tinfo)
+                                                             :variadic (:variadic tinfo)
+                                                             :repeatable (:repeatable tinfo)
+                                                             :optional (:optional tinfo)
+                                                             :role :arg
+                                                             :arg_idx arg_idx
+                                                             :long_str ""
+                                                             :short_str ""
+                                                             :desc_expr desc_expr
+                                                             :def_opt def_opt
+                                                         })
+                                                         next_pos (pos_args.conj {:name var_name :variadic (:variadic tinfo) :at item})]
+                                                        analyze_params chore_name tail (arg_idx.+ 1) (parsed.conj pinfo) next_pos seen_longs seen_shorts errs2
+                        _
+                            analyze_params chore_name tail arg_idx parsed pos_args seen_longs seen_shorts
+                                , (errs.conj (merr (format "chore '{}': each parameter must be [name Type] or [name Type {{...}}]" chore_name) item))
+                _
+                    analyze_params chore_name tail arg_idx parsed pos_args seen_longs seen_shorts
+                        , (errs.conj (merr (format "chore '{}': each parameter must be [name Type] or [name Type {{...}}]" chore_name) item))
+
+anno parse_chore_name [Expr] {:sym Symbol :str Str :err (Option MacroError)}
+defn parse_chore_name [name]
+    match name
+        (Symbol s)
+            {:sym s :str (s.name) :err None}
+        _
+            {:sym (Symbol "__invalid") :str (name.to_str) :err (Some (merr "defchore name must be a symbol" name))}
+
+;; Validates a `defchore` name and parameter list, collecting all schema errors as `MacroError`s.
+anno analyze_defchore [Expr Expr] (Result {:name_sym Symbol :name_str Str :params (Vec ChoreParamInfo)} (Vec MacroError))
+defn analyze_defchore [name params]
+    def name_info (parse_chore_name name)
+    def initial_errs (append_opt_err [] (:err name_info))
+    def chore_name (:str name_info)
+    match params
+        (Vec param_vec)
+            def res (analyze_params chore_name (param_vec.to_list) 0 [] [] ((Map Str Str).empty) ((Map Str Str).empty) initial_errs)
+            def final_errs (check_variadic_positions chore_name (:pos_args res) (:errs res))
+            if ((final_errs.count).= 0)
+                Ok {:name_sym (:sym name_info) :name_str chore_name :params (:params res)}
+                Error final_errs
+        _
+            Error (initial_errs.conj (merr (format "chore '{}': defchore expects a parameter vector [...]" chore_name) params))
+
 ;; Defines a typed CLI chore bound to both a callable top-level `defn <name>` and
 ;; chore metadata `__chore_<name>`.
 ;;
@@ -17,30 +307,10 @@
 ;;   when `:long` or `:short` is present, and positional arguments otherwise.
 ;; - Named options and flags always expose both `--long` and `-short`, defaulting to
 ;;   kebab-case of `name` (`_` -> `-`) and the first character of `name`.
+;; - Schema, type, option, flag-collision, and variadic-ordering errors are reported
+;;   at macro-expansion time as `MacroError` diagnostics.
 defmacro defchore [name params ..body]
-    anno lookup_entry [(List [Keyword Expr]) Keyword] (Option Expr)
-    defn lookup_entry [entries target]
-        match entries
-            (list)
-                None
-            (list [k v] ..rest)
-                if (k.= target)
-                    Some v
-                    lookup_entry rest target
-            (list _ ..rest)
-                lookup_entry rest target
-
-    anno validate_opt_keys [(List [Keyword Expr]) Str] (Option Str)
-    defn validate_opt_keys [entries var_name]
-        match entries
-            (list)
-                None
-            (list [k _] ..rest)
-                if (or (k.= :desc) (or (k.= :default) (or (k.= :long) (k.= :short))))
-                    validate_opt_keys rest var_name
-                    Some (format "unknown option key {} on parameter '{}'" k var_name)
-            (list _ ..rest)
-                validate_opt_keys rest var_name
+    def in_sym (gensym "in")
 
     anno def_doc_ast [(Option Expr)] Expr
     defn def_doc_ast [def_opt]
@@ -49,38 +319,6 @@ defmacro defchore [name params ..body]
                 'None
             (Some def_expr)
                 `(Some ((. ToStr to_str) ~def_expr))
-
-    anno classify_type [Expr] {:kind Keyword :type_name Str :anno Expr :variadic Bool :repeatable Bool :optional Bool}
-    defn classify_type [t]
-        match t
-            'Str
-                {:kind :str :type_name "Str" :anno 'Str :variadic false :repeatable false :optional false}
-            'Int
-                {:kind :int :type_name "Int" :anno 'Int :variadic false :repeatable false :optional false}
-            'Bool
-                {:kind :bool :type_name "Bool" :anno 'Bool :variadic false :repeatable false :optional true}
-            (list 'Option 'Str)
-                {:kind :option_str :type_name "(Option Str)" :anno '(Option Str) :variadic false :repeatable false :optional true}
-            (list 'Option 'Int)
-                {:kind :option_int :type_name "(Option Int)" :anno '(Option Int) :variadic false :repeatable false :optional true}
-            (list 'Vec 'Str)
-                {:kind :vec_str :type_name "(Vec Str)" :anno '(Vec Str) :variadic true :repeatable true :optional true}
-            (list 'Vec 'Int)
-                {:kind :vec_int :type_name "(Vec Int)" :anno '(Vec Int) :variadic true :repeatable true :optional true}
-            _
-                {:kind :unknown :type_name (t.to_str) :anno t :variadic false :repeatable false :optional false}
-
-    anno resolve_str_opt [(Option Expr) Str Str Str] (Result Str Str)
-    defn resolve_str_opt [opt_val fallback key_label var_name]
-        match opt_val
-            None
-                Ok fallback
-            (Some (Str s))
-                Ok s
-            (Some _)
-                Error (format "{} on parameter '{}' must be a string literal" key_label var_name)
-
-    def in_sym (gensym "in")
 
     anno arg_decoder [Keyword Int Str (Option Expr)] Expr
     defn arg_decoder [kind arg_idx var_name def_opt]
@@ -130,11 +368,11 @@ defmacro defchore [name params ..body]
             else
                 `(~kwarg_vec_int ~in_sym ~var_name ~label_str)
 
-    anno parse_params [(List Expr) Int (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec {:mode Keyword :val_sym Symbol :expr Expr})] (Result {:param_syms (Vec Expr) :param_types (Vec Expr) :arg_specs (Vec Expr) :kwarg_specs (Vec Expr) :flag_specs (Vec Expr) :steps (Vec {:mode Keyword :val_sym Symbol :expr Expr})} Str)
-    defn parse_params [rest arg_idx param_syms param_types arg_specs kwarg_specs flag_specs steps]
+    anno build_specs [(List ChoreParamInfo) (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec {:mode Keyword :val_sym Symbol :expr Expr})] {:param_syms (Vec Expr) :param_types (Vec Expr) :arg_specs (Vec Expr) :kwarg_specs (Vec Expr) :flag_specs (Vec Expr) :steps (Vec {:mode Keyword :val_sym Symbol :expr Expr})}
+    defn build_specs [rest param_syms param_types arg_specs kwarg_specs flag_specs steps]
         match rest
             (list)
-                Ok {
+                {
                     :param_syms param_syms
                     :param_types param_types
                     :arg_specs arg_specs
@@ -142,137 +380,72 @@ defmacro defchore [name params ..body]
                     :flag_specs flag_specs
                     :steps steps
                 }
-            (list item ..tail)
-                match item
-                    (Vec spec_vec)
-                        def spec_parts (spec_vec.to_list)
-                        match spec_parts
-                            (list (Symbol var_sym) type_expr ..extra)
-                                def opts_res
-                                    match extra
-                                        (list)
-                                            Ok '()
-                                        (list (Struct opts_ast))
-                                            Ok (opts_ast.entries)
-                                        _
-                                            Error (format "parameter '{}' expects [name Type] or [name Type {{...}}]" (var_sym.name))
-                                match opts_res
-                                    (Error err_msg)
-                                        Error err_msg
-                                    (Ok es)
-                                        def var_name (var_sym.name)
-                                        match (validate_opt_keys es var_name)
-                                            (Some err_msg)
-                                                Error err_msg
-                                            None
-                                                def tinfo (classify_type type_expr)
-                                                def kind (:kind tinfo)
-                                                if (kind.= :unknown)
-                                                    Error (format "unsupported type '{}' on parameter '{}'" (:type_name tinfo) var_name)
-                                                    do
-                                                        def long_opt (lookup_entry es :long)
-                                                        def short_opt (lookup_entry es :short)
-                                                        def desc_expr ((lookup_entry es :desc).unwrap_or "")
-                                                        def def_opt (lookup_entry es :default)
-                                                        def default_long (var_name.replace "_" "-")
-                                                        def default_short ((var_name.subs 0 1).unwrap_or "")
-                                                        def val_sym (gensym var_name)
-                                                        cond
-                                                            (kind.= :bool)
-                                                                if (def_opt.some?)
-                                                                    Error (format "Bool flag '{}' does not accept :default (flags always default to false)" var_name)
-                                                                    match (resolve_str_opt long_opt default_long ":long" var_name)
-                                                                        (Error err_msg)
-                                                                            Error err_msg
-                                                                        (Ok long_str)
-                                                                            match (resolve_str_opt short_opt default_short ":short" var_name)
-                                                                                (Error err_msg)
-                                                                                    Error err_msg
-                                                                                (Ok short_str)
-                                                                                    def spec_ast `(~make_flag_spec ~var_name ~long_str ~short_str ~desc_expr)
-                                                                                    def step_rec {:mode :flag :val_sym val_sym :expr `(~flag_bool ~in_sym ~var_name)}
-                                                                                    parse_params tail arg_idx
-                                                                                        , (param_syms.conj var_sym)
-                                                                                        , (param_types.conj 'Bool)
-                                                                                        , arg_specs
-                                                                                        , kwarg_specs
-                                                                                        , (flag_specs.conj spec_ast)
-                                                                                        , (steps.conj step_rec)
-                                                            (and (:optional tinfo) (def_opt.some?))
-                                                                Error (format "parameter '{}' of type {} cannot specify :default" var_name (:type_name tinfo))
-                                                            (or (long_opt.some?) (short_opt.some?))
-                                                                match (resolve_str_opt long_opt default_long ":long" var_name)
-                                                                    (Error err_msg)
-                                                                        Error err_msg
-                                                                    (Ok long_str)
-                                                                        match (resolve_str_opt short_opt default_short ":short" var_name)
-                                                                            (Error err_msg)
-                                                                                Error err_msg
-                                                                            (Ok short_str)
-                                                                                def label_str (format "--{}" long_str)
-                                                                                def required (and ((:optional tinfo).not) ((def_opt.some?).not))
-                                                                                def def_doc (def_doc_ast def_opt)
-                                                                                def decoder (kwarg_decoder kind var_name label_str def_opt)
-                                                                                def spec_ast `(~make_kwarg_spec ~var_name ~(:type_name tinfo) ~long_str ~short_str ~desc_expr ~required ~def_doc ~(:repeatable tinfo))
-                                                                                def step_rec {:mode :decode :val_sym val_sym :expr decoder}
-                                                                                parse_params tail arg_idx
-                                                                                    , (param_syms.conj var_sym)
-                                                                                    , (param_types.conj (:anno tinfo))
-                                                                                    , arg_specs
-                                                                                    , (kwarg_specs.conj spec_ast)
-                                                                                    , flag_specs
-                                                                                    , (steps.conj step_rec)
-                                                            else
-                                                                def required (and ((:optional tinfo).not) ((def_opt.some?).not))
-                                                                def def_doc (def_doc_ast def_opt)
-                                                                def decoder (arg_decoder kind arg_idx var_name def_opt)
-                                                                def spec_ast `(~make_arg_spec ~var_name ~(:type_name tinfo) ~desc_expr ~required ~def_doc ~(:variadic tinfo))
-                                                                def step_rec {:mode :decode :val_sym val_sym :expr decoder}
-                                                                parse_params tail (arg_idx.+ 1)
-                                                                    , (param_syms.conj var_sym)
-                                                                    , (param_types.conj (:anno tinfo))
-                                                                    , (arg_specs.conj spec_ast)
-                                                                    , kwarg_specs
-                                                                    , flag_specs
-                                                                    , (steps.conj step_rec)
-                            _
-                                Error "each parameter must be [name Type] or [name Type {...}]"
-                    _
-                        Error "each parameter must be [name Type] or [name Type {...}]"
+            (list p ..tail)
+                def var_sym (:var_sym p)
+                def var_name (:var_name p)
+                def val_sym (gensym var_name)
+                def role (:role p)
+                cond
+                    (role.= :flag)
+                        let [spec_ast `(~make_flag_spec ~var_name ~(:long_str p) ~(:short_str p) ~(:desc_expr p))
+                             step_rec {:mode :flag :val_sym val_sym :expr `(~flag_bool ~in_sym ~var_name)}]
+                            build_specs tail
+                                , (param_syms.conj var_sym)
+                                , (param_types.conj 'Bool)
+                                , arg_specs
+                                , kwarg_specs
+                                , (flag_specs.conj spec_ast)
+                                , (steps.conj step_rec)
+                    (role.= :kwarg)
+                        let [label_str (format "--{}" (:long_str p))
+                             required (and ((:optional p).not) (((:def_opt p).some?).not))
+                             def_doc (def_doc_ast (:def_opt p))
+                             decoder (kwarg_decoder (:kind p) var_name label_str (:def_opt p))
+                             spec_ast `(~make_kwarg_spec ~var_name ~(:type_name p) ~(:long_str p) ~(:short_str p) ~(:desc_expr p) ~required ~def_doc ~(:repeatable p))
+                             step_rec {:mode :decode :val_sym val_sym :expr decoder}]
+                            build_specs tail
+                                , (param_syms.conj var_sym)
+                                , (param_types.conj (:anno p))
+                                , arg_specs
+                                , (kwarg_specs.conj spec_ast)
+                                , flag_specs
+                                , (steps.conj step_rec)
+                    else
+                        let [required (and ((:optional p).not) (((:def_opt p).some?).not))
+                             def_doc (def_doc_ast (:def_opt p))
+                             decoder (arg_decoder (:kind p) (:arg_idx p) var_name (:def_opt p))
+                             spec_ast `(~make_arg_spec ~var_name ~(:type_name p) ~(:desc_expr p) ~required ~def_doc ~(:variadic p))
+                             step_rec {:mode :decode :val_sym val_sym :expr decoder}]
+                            build_specs tail
+                                , (param_syms.conj var_sym)
+                                , (param_types.conj (:anno p))
+                                , (arg_specs.conj spec_ast)
+                                , kwarg_specs
+                                , flag_specs
+                                , (steps.conj step_rec)
 
     def doc_str (&doc.unwrap_or "")
-    def name_str
-        match name
-            (Symbol s)
-                s.name
-            _
-                name.to_str
-    def meta_sym (Symbol ("__chore_".concat name_str))
-
-    def parsed_res
-        match params
-            (Vec param_vec)
-                parse_params (param_vec.to_list) 0 [] [] [] [] [] []
-            _
-                Error "defchore expects a parameter vector [...]"
-
-    match parsed_res
-        (Error err_msg)
-            `(def ~meta_sym (~make_invalid_chore ~name_str ~doc_str ~err_msg))
-        (Ok parsed)
-            def param_syms ((:param_syms parsed).to_list)
-            def param_types ((:param_types parsed).to_list)
-            def arg_specs ((:arg_specs parsed).to_list)
-            def kwarg_specs ((:kwarg_specs parsed).to_list)
-            def flag_specs ((:flag_specs parsed).to_list)
-            def steps ((:steps parsed).to_list)
+    match (analyze_defchore name params)
+        (Error errs)
+            Error errs
+        (Ok analyzed)
+            def name_sym (:name_sym analyzed)
+            def name_str (:name_str analyzed)
+            def meta_sym (Symbol ("__chore_".concat name_str))
+            def built (build_specs ((:params analyzed).to_list) [] [] [] [] [] [])
+            def param_syms ((:param_syms built).to_list)
+            def param_types ((:param_types built).to_list)
+            def arg_specs ((:arg_specs built).to_list)
+            def kwarg_specs ((:kwarg_specs built).to_list)
+            def flag_specs ((:flag_specs built).to_list)
+            def steps ((:steps built).to_list)
             def final_body
                 if (body.empty?)
                     '((Ok Nil))
                     body
 
             def val_syms (steps.map (fn [s] (:val_sym s)))
-            def inner_call `(~wrap_chore_result (~name ~..val_syms))
+            def inner_call `(~wrap_chore_result (~name_sym ~..val_syms))
 
             anno build_invoke_body [(List {:mode Keyword :val_sym Symbol :expr Expr})] Expr
             defn build_invoke_body [st]
@@ -289,9 +462,9 @@ defmacro defchore [name params ..body]
 
             def invoke_body (build_invoke_body steps)
 
-            `(do
-                (anno ~name [~..param_types] ~ChoreResult)
-                (defn ~name [~..param_syms] ~..final_body)
+            Ok `(do
+                (anno ~name_sym [~..param_types] ~ChoreResult)
+                (defn ~name_sym [~..param_syms] ~..final_body)
                 (def ~meta_sym
                     (~make_chore ~name_str ~doc_str [~..arg_specs] [~..kwarg_specs] [~..flag_specs]
                         (fn [~in_sym]

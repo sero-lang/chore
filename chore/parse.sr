@@ -68,66 +68,9 @@ anno has_variadic_arg? [(Vec ArgSpec)] Bool
 defn has_variadic_arg? [specs]
     specs.reduce false (fn [acc spec] (or acc (:variadic spec)))
 
-; --- Schema validation ---
+; --- App validation ---
 
-anno check_variadic_position [Str (Vec ArgSpec)] (Result Nil Str)
-defn check_variadic_position [chore_name arg_specs]
-    def n (arg_specs.count)
-    anno go [Int] (Result Nil Str)
-    defn go [i]
-        match (arg_specs.nth i)
-            None
-                Ok Nil
-            (Some spec)
-                if (and (:variadic spec) (i.< (n.- 1)))
-                    Error (format "chore '{}': variadic argument '{}' must be the last positional argument" chore_name (:name spec))
-                    go (i.+ 1)
-    go 0
-
-anno check_option_flags [Str (Vec [Str Str Str])] (Result Nil Str)
-defn check_option_flags [chore_name entries]
-    anno go [Int (Map Str Str) (Map Str Str)] (Result Nil Str)
-    defn go [i seen_longs seen_shorts]
-        match (entries.nth i)
-            None
-                Ok Nil
-            (Some [p_name long_name short_name])
-                cond
-                    (or (long_name.empty?) (long_name.starts_with? "-"))
-                        Error (format "chore '{}': invalid long flag '{}' on '{}'" chore_name long_name p_name)
-                    (long_name.= "help")
-                        Error (format "chore '{}': long flag '--help' on '{}' conflicts with built-in help flag" chore_name p_name)
-                    ((seen_longs.get long_name).some?)
-                        let [prev ((seen_longs.get long_name).unwrap_or "")]
-                            Error (format "chore '{}': duplicate long flag '--{}' (used by '{}' and '{}')" chore_name long_name prev p_name)
-                    (or (((short_name.count).= 1).not) (short_name.= "-"))
-                        Error (format "chore '{}': short flag '{}' on '{}' must be a single character" chore_name short_name p_name)
-                    (short_name.= "h")
-                        Error (format "chore '{}': short flag '-h' on '{}' conflicts with built-in help flag" chore_name p_name)
-                    ((seen_shorts.get short_name).some?)
-                        let [prev ((seen_shorts.get short_name).unwrap_or "")]
-                            Error (format "chore '{}': duplicate short flag '-{}' (used by '{}' and '{}')" chore_name short_name prev p_name)
-                    else
-                        go (i.+ 1) (seen_longs.assoc long_name p_name) (seen_shorts.assoc short_name p_name)
-    go 0 ((Map Str Str).empty) ((Map Str Str).empty)
-
-;; Validates a chore's CLI schema (macro errors, variadic arg ordering, and short/long flag collisions).
-anno validate_chore [Chore] (Result Nil Str)
-defn validate_chore [c]
-    def chore_name (:name c)
-    match (:schema_error c)
-        (Some msg)
-            Error (format "chore '{}': {}" chore_name msg)
-        None
-            match (check_variadic_position chore_name (:args c))
-                (Error msg)
-                    Error msg
-                (Ok _)
-                    def kw_entries ((:kwargs c).map (fn [k] [(:name k) (:long k) (:short k)]))
-                    def fl_entries ((:flags c).map (fn [f] [(:name f) (:long f) (:short f)]))
-                    check_option_flags chore_name (kw_entries.concat fl_entries)
-
-;; Validates every chore registered in app (including duplicate chore names and flag collisions).
+;; Validates an App (rejecting duplicate chore names).
 anno validate_app [App] (Result Nil Str)
 defn validate_app [app]
     def cs (:chores app)
@@ -140,11 +83,7 @@ defn validate_app [app]
                 def cname (:name c)
                 if (seen_chores.has? cname)
                     Error (format "duplicate chore name '{}'" cname)
-                    match (validate_chore c)
-                        (Error msg)
-                            Error msg
-                        (Ok _)
-                            go (i.+ 1) (seen_chores.assoc cname true)
+                    go (i.+ 1) (seen_chores.assoc cname true)
     go 0 ((Map Str Bool).empty)
 
 ; --- Schema-aware CLI argv parser ---

@@ -100,8 +100,6 @@ struct Chore {
     :kwargs (Vec KwargSpec)
     ;; Boolean flag specifications.
     :flags (Vec FlagSpec)
-    ;; Optional macro-time schema error reported during validation.
-    :schema_error (Option Str)
     ;; Decodes ParsedInput and executes the chore body.
     :invoke (Fn [ParsedInput] (Result Nil ChoreFailure))
 }
@@ -174,21 +172,7 @@ defn make_chore [name doc arg_specs kw_specs fl_specs invoke]
         :args arg_specs
         :kwargs kw_specs
         :flags fl_specs
-        :schema_error None
         :invoke invoke
-    }
-
-;; Constructs an invalid Chore record that fails schema validation with msg.
-anno make_invalid_chore [Str Str Str] Chore
-defn make_invalid_chore [name doc msg]
-    Chore {
-        :name name
-        :doc doc
-        :args []
-        :kwargs []
-        :flags []
-        :schema_error (Some msg)
-        :invoke (fn [_] (Error (ChoreFailure {:kind UsageFailure :message msg})))
     }
 
 ;; Constructs an App record.

@@ -2,7 +2,7 @@ import core [Empty format]
 import core/cmd [command]
 import core/parser [parse]
 import core/testing [describe test all eq ok]
-import chore [defchore $ make_app dispatch validate_chore validate_app format_help format_list format_chore_help format_cmd augment_chores_ast load_chores_ast]
+import chore [defchore $ make_app dispatch validate_app analyze_defchore format_help format_list format_chore_help format_cmd augment_chores_ast load_chores_ast]
 
 ; Shared helper function
 anno greet_helper [Str Int Bool] (Result Nil Str)
@@ -78,52 +78,6 @@ defchore verify_values [
                 Error (format "port mismatch: {}" port)
             Error (format "rest mismatch: {}" rest)
         Error (format "env mismatch: {}" env)
-
-; --- Invalid chores for strict schema/collision tests ---
-
-defchore dup_short_derived [
-    [token Str {:long "token"}]
-    [tag (Option Str) {:long "tag"}]]
-    Ok Nil
-
-defchore dup_short_explicit [
-    [port Int {:short "p" :default 8080}]
-    [out Str {:short "p" :default "app"}]]
-    Ok Nil
-
-defchore clash_help_short [
-    [host Str {:long "host"}]]
-    Ok Nil
-
-defchore clash_help_long [
-    [help Bool {:short "x"}]]
-    Ok Nil
-
-defchore dup_long_flag [
-    [first Str {:long "out" :short "a"}]
-    [second Str {:long "out" :short "b"}]]
-    Ok Nil
-
-defchore bad_short_len [
-    [out Str {:short "ab"}]]
-    Ok Nil
-
-defchore variadic_not_last [
-    [extra (Vec Str)]
-    [after Str]]
-    Ok Nil
-
-defchore bad_opt_key [
-    [who Str {:bogus "nope"}]]
-    Ok Nil
-
-defchore bad_bool_default [
-    [loud Bool {:default true}]]
-    Ok Nil
-
-defchore bad_param_type [
-    [ratio Float]]
-    Ok Nil
 
 def sample_app
     make_app "chore" "Sample project chores"
@@ -228,30 +182,75 @@ describe "chore"
                 eq (:code r5) 0
                 eq (:stderr r5) ""
 
-    describe "strict flag collision and schema validation"
-        test "rejects auto-derived and explicit short/long collisions and reserved help flags"
-            def r_dup_derived (dispatch (make_app "chore" "" [__chore_dup_short_derived]) ["--list"])
-            def r_dup_explicit (validate_chore __chore_dup_short_explicit)
-            def r_help_short (validate_chore __chore_clash_help_short)
-            def r_help_long (validate_chore __chore_clash_help_long)
-            def r_dup_long (validate_chore __chore_dup_long_flag)
-            def r_bad_short (validate_chore __chore_bad_short_len)
-            def r_var_pos (validate_chore __chore_variadic_not_last)
-            def r_bad_key (validate_chore __chore_bad_opt_key)
-            def r_bool_def (validate_chore __chore_bad_bool_default)
-            def r_bad_type (validate_chore __chore_bad_param_type)
+    describe "compile-time MacroError schema validation and app validation"
+        test "analyze_defchore reports single schema, option, flag, and variadic errors with precise :at nodes"
+            anno first_err_pair [Expr Expr] (Option [Str Expr])
+            defn first_err_pair [name params]
+                match (analyze_defchore name params)
+                    (Ok _)
+                        None
+                    (Error errs)
+                        match (errs.nth 0)
+                            None
+                                None
+                            (Some e)
+                                Some [(:msg e) (:at e)]
+
+            def e_dup_derived (first_err_pair 'dup_short_derived '[[token Str {:long "token"}] [tag (Option Str) {:long "tag"}]])
+            def e_dup_explicit (first_err_pair 'dup_short_explicit '[[port Int {:short "p" :default 8080}] [out Str {:short "p" :default "app"}]])
+            def e_help_short (first_err_pair 'clash_help_short '[[host Str {:long "host"}]])
+            def e_help_long (first_err_pair 'clash_help_long '[[help Bool {:short "x"}]])
+            def e_dup_long (first_err_pair 'dup_long_flag '[[first Str {:long "out" :short "a"}] [second Str {:long "out" :short "b"}]])
+            def e_bad_long (first_err_pair 'bad_long_flag '[[out Str {:long "--out" :short "o"}]])
+            def e_bad_short (first_err_pair 'bad_short_len '[[out Str {:short "ab"}]])
+            def e_var_pos (first_err_pair 'variadic_not_last '[[extra (Vec Str)] [after Str]])
+            def e_bad_key (first_err_pair 'bad_opt_key '[[who Str {:bogus "nope"}]])
+            def e_bool_def (first_err_pair 'bad_bool_default '[[loud Bool {:default true}]])
+            def e_opt_def (first_err_pair 'bad_opt_default '[[tag (Option Str) {:default "v1"}]])
+            def e_bad_type (first_err_pair 'bad_param_type '[[ratio Float]])
+            def e_non_str_short (first_err_pair 'bad_short_type '[[out Str {:short 9}]])
+            def e_bad_name (first_err_pair '123 '[])
+            def e_bad_params (first_err_pair 'bad_params '"not-a-vec")
             all
-                eq (:code r_dup_derived) 2
-                ok ((:stderr r_dup_derived).includes? "duplicate short flag '-t' (used by 'token' and 'tag')")
-                eq r_dup_explicit (Error "chore 'dup_short_explicit': duplicate short flag '-p' (used by 'port' and 'out')")
-                eq r_help_short (Error "chore 'clash_help_short': short flag '-h' on 'host' conflicts with built-in help flag")
-                eq r_help_long (Error "chore 'clash_help_long': long flag '--help' on 'help' conflicts with built-in help flag")
-                eq r_dup_long (Error "chore 'dup_long_flag': duplicate long flag '--out' (used by 'first' and 'second')")
-                eq r_bad_short (Error "chore 'bad_short_len': short flag 'ab' on 'out' must be a single character")
-                eq r_var_pos (Error "chore 'variadic_not_last': variadic argument 'extra' must be the last positional argument")
-                eq r_bad_key (Error "chore 'bad_opt_key': unknown option key :bogus on parameter 'who'")
-                eq r_bool_def (Error "chore 'bad_bool_default': Bool flag 'loud' does not accept :default (flags always default to false)")
-                eq r_bad_type (Error "chore 'bad_param_type': unsupported type 'Float' on parameter 'ratio'")
+                eq e_dup_derived (Some ["chore 'dup_short_derived': duplicate short flag '-t' (used by 'token' and 'tag')" 'tag])
+                eq e_dup_explicit (Some ["chore 'dup_short_explicit': duplicate short flag '-p' (used by 'port' and 'out')" '"p"])
+                eq e_help_short (Some ["chore 'clash_help_short': short flag '-h' on 'host' conflicts with built-in help flag" 'host])
+                eq e_help_long (Some ["chore 'clash_help_long': long flag '--help' on 'help' conflicts with built-in help flag" 'help])
+                eq e_dup_long (Some ["chore 'dup_long_flag': duplicate long flag '--out' (used by 'first' and 'second')" '"out"])
+                eq e_bad_long (Some ["chore 'bad_long_flag': invalid long flag '--out' on 'out'" '"--out"])
+                eq e_bad_short (Some ["chore 'bad_short_len': short flag 'ab' on 'out' must be a single character" '"ab"])
+                eq e_var_pos (Some ["chore 'variadic_not_last': variadic argument 'extra' must be the last positional argument" '[extra (Vec Str)]])
+                eq e_bad_key (Some ["chore 'bad_opt_key': unknown option key :bogus on parameter 'who'" ':bogus])
+                eq e_bool_def (Some ["chore 'bad_bool_default': Bool flag 'loud' does not accept :default (flags always default to false)" 'true])
+                eq e_opt_def (Some ["chore 'bad_opt_default': parameter 'tag' of type (Option Str) cannot specify :default" '"v1"])
+                eq e_bad_type (Some ["chore 'bad_param_type': unsupported type 'Float' on parameter 'ratio'" 'Float])
+                eq e_non_str_short (Some ["chore 'bad_short_type': :short on parameter 'out' must be a string literal" '9])
+                eq e_bad_name (Some ["defchore name must be a symbol" '123])
+                eq e_bad_params (Some ["chore 'bad_params': defchore expects a parameter vector [...]" '"not-a-vec"])
+
+        test "analyze_defchore collects multiple errors across parameters in one pass"
+            match (analyze_defchore 'multi '[[extra (Vec Str)] [after Str] [ratio Float] [help Bool {:bogus 1 :default true}]])
+                (Ok _)
+                    ok false
+                (Error errs)
+                    def msgs (errs.map (fn [e] (:msg e)))
+                    all
+                        eq (errs.count) 6
+                        eq (msgs.nth 0) (Some "chore 'multi': unsupported type 'Float' on parameter 'ratio'")
+                        eq (msgs.nth 1) (Some "chore 'multi': unknown option key :bogus on parameter 'help'")
+                        eq (msgs.nth 2) (Some "chore 'multi': Bool flag 'help' does not accept :default (flags always default to false)")
+                        eq (msgs.nth 3) (Some "chore 'multi': long flag '--help' on 'help' conflicts with built-in help flag")
+                        eq (msgs.nth 4) (Some "chore 'multi': short flag '-h' on 'help' conflicts with built-in help flag")
+                        eq (msgs.nth 5) (Some "chore 'multi': variadic argument 'extra' must be the last positional argument")
+
+        test "validate_app rejects duplicate chore names"
+            def dup_app (make_app "chore" "" [__chore_greet __chore_greet])
+            def r_val (validate_app dup_app)
+            def r_disp (dispatch dup_app ["--list"])
+            all
+                eq r_val (Error "duplicate chore name 'greet'")
+                eq (:code r_disp) 2
+                eq (:stderr r_disp) "error: duplicate chore name 'greet'\n"
 
     describe "strict validation & runtime error propagation"
         test "rejects unknown chores, unknown options, bad types, missing args, and extra positionals with exit 2"
