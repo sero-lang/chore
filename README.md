@@ -56,9 +56,9 @@ Optional overrides:
 curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | \
   CHORE_INSTALL_DIR="$HOME/bin" sh
 
-# Pin a specific release tag (e.g. v0.1.0-alpha.2)
+# Pin a specific release tag
 curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | \
-  CHORE_VERSION=v0.1.0-alpha.2 sh
+  CHORE_VERSION=<tag> sh
 ```
 
 ### Manual prebuilt archives (Linux & macOS)
