@@ -1,0 +1,182 @@
+import core/cmd [$! ExecError command]
+import core/conc [scope spawn ensure]
+import core/crypto [sha256]
+import core/fs [exists? read_bytes write_file]
+import core/http [Request Response ServerConfig serve_listener]
+import core/net [listen]
+import core/testing [describe test all eq neq ok is_false fail]
+
+def test_ver "0.1.0-alpha.9"
+def test_tag (format "v{}" test_ver)
+def corrupt_sha "0000000000000000000000000000000000000000000000000000000000000000"
+def hex_digits ["0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "a" "b" "c" "d" "e" "f"]
+
+anno byte_to_hex [Int] Str
+defn byte_to_hex [b]
+    def hi ((b.quot 16).unwrap_or 0)
+    def lo ((b.rem 16).unwrap_or 0)
+    def h ((hex_digits.nth hi).unwrap_or "0")
+    def l ((hex_digits.nth lo).unwrap_or "0")
+    h.concat l
+
+anno bytes_to_hex [Bytes] Str
+defn bytes_to_hex [bs]
+    def n (bs.count)
+    anno go [Int (Vec Str)] Str
+    defn go [i acc]
+        if (i.>= n)
+            "".join acc
+            let [b ((bs.nth i).unwrap_or 0)]
+                go (i.+ 1) (acc.conj (byte_to_hex b))
+    go 0 []
+
+anno detect_os [] (Result Str Str)
+defn detect_os []
+    try [out (($! uname -s).map_err ExecError.message)]
+        match (((:stdout out).to_utf8_lossy).trim)
+            "Linux"
+                Ok "linux"
+            "Darwin"
+                Ok "darwin"
+            other
+                Error (format "unsupported OS: {}" other)
+
+anno detect_arch [] (Result Str Str)
+defn detect_arch []
+    try [out (($! uname -m).map_err ExecError.message)]
+        match (((:stdout out).to_utf8_lossy).trim)
+            "x86_64"
+                Ok "amd64"
+            "amd64"
+                Ok "amd64"
+            "arm64"
+                Ok "arm64"
+            "aarch64"
+                Ok "arm64"
+            other
+                Error (format "unsupported arch: {}" other)
+
+anno make_temp_dir [] (Result Str Str)
+defn make_temp_dir []
+    try [out (($! mktemp -d).map_err ExecError.message)]
+        Ok (((:stdout out).to_utf8_lossy).trim)
+
+anno build_test_archive [Str Str] (Result {:archive Bytes :sha Str} Str)
+defn build_test_archive [archive_name script_body]
+    try [tmp_dir (make_temp_dir)]
+        ensure (do ($! rm -rf ~tmp_dir) Nil)
+            def chore_path (format "{}/chore" tmp_dir)
+            def archive_path (format "{}/{}" tmp_dir archive_name)
+            try [_ ((write_file chore_path script_body).map_err (fn [e] (e.message)))
+                 _ (($! chmod 755 ~chore_path).map_err ExecError.message)
+                 _ (($! tar -czf ~archive_path -C ~tmp_dir chore).map_err ExecError.message)
+                 archive_bytes ((read_bytes archive_path).map_err (fn [e] (e.message)))]
+                Ok {:archive archive_bytes :sha (bytes_to_hex (sha256 archive_bytes))}
+
+alias InstallRun {:code Int :output Str :install_dir Str :installed_exists Bool :installed_exec Bool}
+
+anno run_install_case [Bool Str] (Result InstallRun Str)
+defn run_install_case [corrupt_checksum pinned_version]
+    try [os (detect_os)
+         arch (detect_arch)]
+        def archive_name (format "chore_{}_{}_{}.tar.gz" test_ver os arch)
+        def script_body (format "#!/bin/sh\necho \"chore {}\"\n" test_ver)
+        try [built (build_test_archive archive_name script_body)
+             work_dir (make_temp_dir)]
+            ensure (do ($! rm -rf ~work_dir) Nil)
+                def install_dir (format "{}/bin" work_dir)
+                def installed (format "{}/chore" install_dir)
+                def archive_path (format "/sero-lang/chore/releases/download/{}/{}" test_tag archive_name)
+                def checksums_path (format "/sero-lang/chore/releases/download/{}/checksums.txt" test_tag)
+                ; Include a newer draft release first and an older published alpha after
+                ; to verify install.sh skips drafts and picks only the newest published release.
+                def releases_json (format "[{{\"tag_name\":\"v9.9.9\",\"draft\":true,\"prerelease\":false}},{{\"tag_name\":\"{}\",\"draft\":false,\"prerelease\":true}},{{\"tag_name\":\"v0.1.0-alpha.1\",\"draft\":false,\"prerelease\":true}}]" test_tag)
+                def served_sha (if corrupt_checksum corrupt_sha (:sha built))
+                scope [s]
+                    try [ln ((listen "127.0.0.1:0").map_err (fn [e] (e.message)))]
+                        def addr (ln.addr)
+                        def base_url (format "http://{}" addr)
+                        anno handler [Request] Response
+                        defn handler [req]
+                            def p (:path req)
+                            cond
+                                (p.= "/repos/sero-lang/chore/releases")
+                                    Response.bytes 200 "application/json" (releases_json.to_bytes)
+                                (p.= archive_path)
+                                    Response.bytes 200 "application/gzip" (:archive built)
+                                (p.= checksums_path)
+                                    Response.text 200 (format "{}  {}\n" served_sha archive_name)
+                                else
+                                    Response.text 404 "not found"
+                        spawn
+                            (serve_listener ln (ServerConfig.new addr) handler).map_err (fn [e] (e.message))
+                        def cmd
+                            -> (command "sh" ["install.sh"])
+                                .push_env "CHORE_API_URL" base_url
+                                .push_env "CHORE_DOWNLOAD_URL" base_url
+                                .push_env "CHORE_INSTALL_DIR" install_dir
+                                .push_env "CHORE_VERSION" pinned_version
+                                :allow_nonzero true
+                        def cmd_res ((cmd.run).map_err ExecError.message)
+                        s.cancel
+                        match cmd_res
+                            (Error msg)
+                                Error msg
+                            (Ok out)
+                                def combined (format "{}{}" ((:stdout out).to_utf8_lossy) ((:stderr out).to_utf8_lossy))
+                                def inst_exists (exists? installed)
+                                def inst_exec
+                                    if inst_exists
+                                        ($! test -x ~installed).ok?
+                                        false
+                                Ok {
+                                    :code (:code out)
+                                    :output combined
+                                    :install_dir install_dir
+                                    :installed_exists inst_exists
+                                    :installed_exec inst_exec
+                                }
+
+describe "install.sh"
+    test "auto-resolves latest non-draft alpha release and verifies sha256"
+        match (run_install_case false "")
+            (Error err)
+                fail err
+            (Ok r)
+                all
+                    eq (:code r) 0
+                    ok ((:output r).includes? (format "Downloading chore {}" test_tag))
+                    ok ((:output r).includes? (format "chore {}" test_ver))
+                    ok ((:output r).includes? (format "export PATH=\"{}:$PATH\"" (:install_dir r)))
+                    ok (:installed_exists r)
+                    ok (:installed_exec r)
+
+    test "supports pinned CHORE_VERSION without leading v"
+        match (run_install_case false test_ver)
+            (Error err)
+                fail err
+            (Ok r)
+                all
+                    eq (:code r) 0
+                    ok ((:output r).includes? (format "Installed {}/chore" (:install_dir r)))
+                    ok (:installed_exists r)
+
+    test "treats CHORE_VERSION=latest as auto-resolved latest release"
+        match (run_install_case false "latest")
+            (Error err)
+                fail err
+            (Ok r)
+                all
+                    eq (:code r) 0
+                    ok ((:output r).includes? (format "Downloading chore {}" test_tag))
+                    ok (:installed_exists r)
+
+    test "aborts on SHA-256 mismatch without installing binary"
+        match (run_install_case true "")
+            (Error err)
+                fail err
+            (Ok r)
+                all
+                    neq (:code r) 0
+                    ok ((:output r).includes? "SHA-256 mismatch")
+                    is_false (:installed_exists r)

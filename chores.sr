@@ -1,0 +1,45 @@
+import core/cmd [$! ExecError]
+import chore [defchore $]
+
+;; Build standalone chore binary
+defchore build [
+    [out Str {:short "o" :default "dist/chore" :desc "Output binary path"}]]
+    $ env CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ~out "."
+
+;; Install chore onto PATH via go install
+defchore install []
+    $ go install "."
+
+;; Run Go and embedded Sero tests
+defchore test []
+    $ go test "./..."
+
+;; Run self-hosted Sero test suites directly
+defchore test-sero []
+    $ sero test
+
+;; Format Go source files
+defchore fmt []
+    $ go fmt "./..."
+
+;; Run go vet
+defchore vet []
+    $ go vet "./..."
+
+;; Check formatting, vet, and run tests
+defchore check []
+    try [out (($! gofmt -l ".").map_err ExecError.message)]
+        def unformatted (((:stdout out).to_utf8_lossy).trim)
+        if ((unformatted.empty?).not)
+            Error (format "Unformatted Go files:\n{}" unformatted)
+            try [_ (vet)
+                 _ (test)]
+                Ok Nil
+
+;; Build a local GoReleaser snapshot
+defchore release-snapshot []
+    $ goreleaser release --snapshot --clean
+
+;; Remove build artifacts
+defchore clean []
+    $ rm -rf dist

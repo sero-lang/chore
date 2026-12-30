@@ -160,6 +160,6 @@ func TestMissingChoresFile(t *testing.T) {
 
 func TestSelfHostedSeroSuite(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := testrunner.RunCLI([]string{"chore"}, &stdout, &stderr)
+	code := testrunner.RunCLI([]string{"-v", "./..."}, &stdout, &stderr)
 	assert.Equal(t, 0, code, "stdout=%s\nstderr=%s", stdout.String(), stderr.String())
 }

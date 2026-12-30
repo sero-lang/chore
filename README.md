@@ -43,7 +43,7 @@ defchore test []
 
 ### Quick install script (Linux & macOS)
 
-Download, SHA-256 verify, and install the latest standalone `chore` binary to `~/.local/bin/chore` (no `sudo` required; downloading via `curl` avoids macOS browser quarantine prompts):
+Download, SHA-256 verify, and install the latest published `chore` binary (including alpha releases) to `~/.local/bin/chore` (no `sudo` required; downloading via `curl` avoids macOS browser quarantine prompts):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | sh
@@ -52,9 +52,13 @@ curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | s
 Optional overrides:
 
 ```bash
-# Pin a specific release tag or choose a custom install directory
+# Choose a custom install directory (still installs the latest release)
 curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | \
-  CHORE_VERSION=v0.1.0-alpha.1 CHORE_INSTALL_DIR="$HOME/bin" sh
+  CHORE_INSTALL_DIR="$HOME/bin" sh
+
+# Pin a specific release tag (e.g. v0.1.0-alpha.2)
+curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | \
+  CHORE_VERSION=v0.1.0-alpha.2 sh
 ```
 
 ### Manual prebuilt archives (Linux & macOS)
@@ -114,8 +118,11 @@ chore --version     # print version info
 
 ## Development
 
+Project tasks are defined in [`chores.sr`](chores.sr):
+
 ```bash
-make check          # gofmt + go vet + go test (includes self-hosted chore_test.sr)
-make build          # build standalone binary to dist/chore
-sero test           # run self-hosted Sero tests directly
+chore check         # gofmt + go vet + go test (includes self-hosted chore_test.sr)
+chore build         # build standalone binary to dist/chore
+chore test-sero     # run self-hosted Sero tests directly
+chore --list        # list all available chores
 ```
