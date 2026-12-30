@@ -4,6 +4,41 @@ A `make`-style task runner built with [`sero`](https://github.com/sero-lang/sero
 
 > **Supported platforms:** Linux and macOS (`amd64`/`arm64`). Windows is not yet supported.
 
+## Example `chores.sr`
+
+```lisp
+import chore [defchore $]
+
+;; Build the executable
+defchore build [
+    [out Str {:short "o" :default "app" :desc "Output binary path"}]]
+    $ go build -o ~out main.go
+
+;; Greet someone
+defchore greet [
+    [who Str {:desc "Name to greet" :default "world"}]
+    [times Int {:long "times" :short "n" :default 1 :desc "Repeat count"}]
+    [loud Bool {:short "l" :desc "Shout greeting"}]]
+    def greeting (format "Hello, {}!" who)
+    def msg (if loud (greeting.upper_case) greeting)
+    if (times.<= 0)
+        Ok Nil
+        try [_ ($ echo ~msg)]
+            greet who (times.- 1) loud
+
+;; Run tests
+defchore test []
+    $ go test "./..."
+```
+
+### Parameter rules
+
+- Each parameter is `[name Type]` or `[name Type {:desc :default :long :short}]` (supported types: `Str`, `Int`, `Bool`, `(Option Str)`, `(Option Int)`, `(Vec Str)`, `(Vec Int)`).
+- `Bool` parameters are always CLI flags (`--flag` / `-f`, defaulting to `false`).
+- Other types become named options (`--opt` / `-o`) when `:long` or `:short` is present, and positional arguments otherwise.
+- Named options and flags always expose both `--long` and `-short`, defaulting to kebab-case of `name` (`dry_run` → `--dry-run`) and the first character of `name` (`dry_run` → `-d`). Short/long collisions (including with `-h`/`--help`) are rejected.
+- `;;` doc comments directly above `defchore` populate `--list` and `--help`, and each `defchore` also defines a callable top-level `defn` of the same name.
+
 ## Install
 
 ### Quick install script (Linux & macOS)
@@ -63,36 +98,6 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/chore .
 ```bash
 chore --version
 ```
-
-## Example `chores.sr`
-
-```lisp
-import chore [defchore $]
-
-;; Build the executable
-defchore build [
-    [out Str {:short "o" :default "app" :desc "Output binary path"}]]
-    $ go build -o ~out main.go
-
-;; Greet someone
-defchore greet [
-    [who Str {:desc "Name to greet" :default "world"}]
-    [times Int {:long "times" :short "n" :default 1 :desc "Repeat count"}]
-    [loud Bool {:short "l" :desc "Shout greeting"}]]
-    $ echo ~who
-
-;; Run tests
-defchore test []
-    $ go test "./..."
-```
-
-### Parameter rules
-
-- Each parameter is `[name Type]` or `[name Type {:desc :default :long :short}]` (supported types: `Str`, `Int`, `Bool`, `(Option Str)`, `(Option Int)`, `(Vec Str)`, `(Vec Int)`).
-- `Bool` parameters are always CLI flags (`--flag` / `-f`, defaulting to `false`).
-- Other types become named options (`--opt` / `-o`) when `:long` or `:short` is present, and positional arguments otherwise.
-- Named options and flags always expose both `--long` and `-short`, defaulting to kebab-case of `name` (`dry_run` → `--dry-run`) and the first character of `name` (`dry_run` → `-d`). Short/long collisions (including with `-h`/`--help`) are rejected.
-- `;;` doc comments directly above `defchore` populate `--list` and `--help`, and each `defchore` also defines a callable top-level `defn` of the same name.
 
 ## Usage
 
