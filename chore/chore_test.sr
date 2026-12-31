@@ -2,7 +2,7 @@ import core [Empty format]
 import core/cmd [command]
 import core/parser [parse]
 import core/testing [describe test all eq ok]
-import chore [defchore $ make_app dispatch validate_app analyze_defchore format_help format_list format_chore_help format_cmd augment_chores_ast load_chores_ast]
+import chore [defchore $ make_app dispatch validate_app analyze_defchore format_help format_list format_chore_help format_cmd augment_chores_ast load_chores_ast Candidate NoFiles DefaultFiles CompleteOutcome complete_argv format_complete_output completion_script dispatch_standalone]
 
 ; Shared helper function
 anno greet_helper [Str Int Bool] (Result Nil Str)
@@ -335,3 +335,143 @@ describe "chore"
                     ok false
                 (Error msg)
                     eq msg "chore: __missing_chores_99999.sr not found in current directory"
+
+    describe "tab completion engine & scripts"
+        test "bare completion suggests chores only; '-' suggests global long flags; help & --completions complete targets"
+            def r_bare (complete_argv (Some sample_app) [""])
+            def r_pref (complete_argv (Some sample_app) ["d"])
+            def r_glob (complete_argv (Some sample_app) ["-"])
+            def r_glob_c (complete_argv (Some sample_app) ["--c"])
+            def r_help (complete_argv (Some sample_app) ["help" "gr"])
+            def r_help_extra (complete_argv (Some sample_app) ["help" "greet" ""])
+            def r_shells (complete_argv (Some sample_app) ["--completions" ""])
+            def r_shell_z (complete_argv (Some sample_app) ["--completions" "z"])
+            def r_shell_extra (complete_argv (Some sample_app) ["--completions" "zsh" ""])
+            def bare_vals ((:candidates r_bare).map (fn [c] (:value c)))
+            def glob_vals ((:candidates r_glob).map (fn [c] (:value c)))
+            def shell_vals ((:candidates r_shells).map (fn [c] (:value c)))
+            all
+                eq (:directive r_bare) NoFiles
+                eq bare_vals ["greet" "deploy" "math_chore" "empty_body" "fail_step" "call_greet" "verify_values"]
+                eq ((:candidates r_pref).map (fn [c] (:value c))) ["deploy"]
+                eq (:directive r_glob) NoFiles
+                eq glob_vals ["--help" "--list" "--version" "--completions"]
+                eq ((:candidates r_glob_c).map (fn [c] (:value c))) ["--completions"]
+                eq (:directive r_help) NoFiles
+                eq ((:candidates r_help).map (fn [c] (:value c))) ["greet"]
+                eq (:candidates r_help_extra) []
+                eq (:directive r_shells) NoFiles
+                eq shell_vals ["bash" "zsh" "fish"]
+                eq ((:candidates r_shell_z).map (fn [c] (:value c))) ["zsh"]
+                eq (:candidates r_shell_extra) []
+
+        test "chore argument completion is context-aware for positionals, options, flags, repeatables, and --"
+            ; Positional arg open -> file fallback
+            def r_pos_open (complete_argv (Some sample_app) ["greet" ""])
+            ; Positional arg filled -> remaining chore options (no --help on empty TAB)
+            def r_pos_done (complete_argv (Some sample_app) ["greet" "alice" ""])
+            ; Explicit '-' includes --help alongside remaining options
+            def r_dash (complete_argv (Some sample_app) ["greet" "alice" "-"])
+            ; Chore with no args/options: empty TAB does not auto-insert --help, '-' does
+            def r_empty_tab (complete_argv (Some sample_app) ["empty_body" ""])
+            def r_empty_dash (complete_argv (Some sample_app) ["empty_body" "-"])
+            ; Already-used non-repeatable flags/options omitted; repeatable --label stays
+            def r_used (complete_argv (Some sample_app) ["deploy" "prod" "-dv" "--token=tok" "-p" "8080" "--label" "a" "-"])
+            ; Option expecting a value falls back to files even when cur starts with '-'
+            def r_val_space (complete_argv (Some sample_app) ["greet" "-n" ""])
+            def r_val_dash (complete_argv (Some sample_app) ["greet" "--times" "-"])
+            def r_val_eq_long (complete_argv (Some sample_app) ["greet" "--times=1"])
+            def r_val_eq_short (complete_argv (Some sample_app) ["greet" "-n="])
+            def r_flag_eq (complete_argv (Some sample_app) ["greet" "--loud="])
+            ; Variadic positional keeps file fallback after first arg
+            def r_var (complete_argv (Some sample_app) ["deploy" "prod" "api" ""])
+            ; End-of-options '--' stops flag completion and respects remaining positional capacity
+            def r_ddash_open (complete_argv (Some sample_app) ["greet" "--" "-"])
+            def r_ddash_full (complete_argv (Some sample_app) ["greet" "alice" "--" ""])
+            ; Negative number counts as positional arg, not flag
+            def r_neg_open (complete_argv (Some sample_app) ["math_chore" "-5" ""])
+            def r_neg_done (complete_argv (Some sample_app) ["math_chore" "-5" "42" ""])
+            ; Unknown chore completes nothing
+            def r_unknown (complete_argv (Some sample_app) ["nope" ""])
+            all
+                eq (:directive r_pos_open) DefaultFiles
+                eq (:candidates r_pos_open) []
+                eq (:directive r_pos_done) NoFiles
+                eq ((:candidates r_pos_done).map (fn [c] (:value c))) ["--times" "--loud"]
+                eq ((:candidates r_dash).map (fn [c] (:value c))) ["--times" "--loud" "--help"]
+                eq (:directive r_empty_tab) NoFiles
+                eq (:candidates r_empty_tab) []
+                eq ((:candidates r_empty_dash).map (fn [c] (:value c))) ["--help"]
+                eq ((:candidates r_used).map (fn [c] (:value c))) ["--tag" "--label" "--help"]
+                eq (:directive r_val_space) DefaultFiles
+                eq (:directive r_val_dash) DefaultFiles
+                eq (:directive r_val_eq_long) DefaultFiles
+                eq (:directive r_val_eq_short) DefaultFiles
+                eq (:directive r_flag_eq) NoFiles
+                eq (:directive r_var) DefaultFiles
+                eq (:directive r_ddash_open) DefaultFiles
+                eq (:directive r_ddash_full) NoFiles
+                eq (:directive r_neg_open) DefaultFiles
+                eq ((:candidates r_neg_done).map (fn [c] (:value c))) ["--num"]
+                eq (:directive r_unknown) NoFiles
+                eq (:candidates r_unknown) []
+
+        test "missing App (None) silently returns no chores while still completing global flags and shells"
+            def r_bare (complete_argv None [""])
+            def r_glob (complete_argv None ["-"])
+            def r_shells (complete_argv None ["--completions" ""])
+            all
+                eq (:candidates r_bare) []
+                eq (:directive r_bare) NoFiles
+                eq ((:candidates r_glob).map (fn [c] (:value c))) ["--help" "--list" "--version" "--completions"]
+                eq ((:candidates r_shells).map (fn [c] (:value c))) ["bash" "zsh" "fish"]
+
+        test "shell output formatting handles bash, zsh escaping, fish tabs, and files directive"
+            def sample_out
+                CompleteOutcome {
+                    :candidates [
+                        (Candidate {:value "a:b" :desc "Line 1\nLine\t2"})
+                        (Candidate {:value "plain" :desc ""})
+                    ]
+                    :directive NoFiles
+                }
+            def files_out (CompleteOutcome {:candidates [] :directive DefaultFiles})
+            all
+                eq (format_complete_output "bash" sample_out) "nofiles\na:b\nplain\n"
+                eq (format_complete_output "zsh" sample_out) "nofiles\na\\:b:Line 1 Line 2\nplain\n"
+                eq (format_complete_output "fish" sample_out) "nofiles\na:b\tLine 1 Line 2\nplain\n"
+                eq (format_complete_output "bash" files_out) "files\n"
+
+        test "--completions and --complete dispatch cleanly across valid, invalid, and standalone paths"
+            def r_bash (dispatch sample_app ["--completions" "bash"])
+            def r_zsh (dispatch sample_app ["--completions=zsh"])
+            def r_fish (dispatch_standalone ["--completions" "fish"])
+            def r_missing (dispatch_standalone ["--completions"])
+            def r_bad (dispatch_standalone ["--completions" "tcsh"])
+            def r_extra (dispatch_standalone ["--completions" "bash" "extra"])
+            def r_comp_zsh (dispatch sample_app ["--complete" "zsh" "--" "gr"])
+            def r_comp_bad_shell (dispatch sample_app ["--complete" "nope" "--" ""])
+            def dup_app (make_app "chore" "" [__chore_greet __chore_greet])
+            def r_dup_comp (dispatch dup_app ["--complete" "bash" "--" "--h"])
+            all
+                eq (:code r_bash) 0
+                ok ((:stdout r_bash).includes? "complete -F _chore_completions chore")
+                eq (:code r_zsh) 0
+                ok ((:stdout r_zsh).includes? "#compdef chore")
+                eq (:code r_fish) 0
+                ok ((:stdout r_fish).includes? "complete -c chore -f -k -a '(__chore_complete)'")
+                eq (:code r_missing) 2
+                ok ((:stderr r_missing).includes? "--completions requires a shell name")
+                eq (:code r_bad) 2
+                ok ((:stderr r_bad).includes? "unsupported shell 'tcsh'")
+                eq (:code r_extra) 2
+                ok ((:stderr r_extra).includes? "unexpected argument")
+                eq (:code r_comp_zsh) 0
+                eq (:stdout r_comp_zsh) "nofiles\ngreet:Greet someone\n"
+                eq (:stderr r_comp_zsh) ""
+                eq (:code r_comp_bad_shell) 0
+                eq (:stdout r_comp_bad_shell) ""
+                eq (:stderr r_comp_bad_shell) ""
+                eq (:code r_dup_comp) 0
+                eq (:stdout r_dup_comp) "nofiles\n--help\n"
+                eq (:stderr r_dup_comp) ""

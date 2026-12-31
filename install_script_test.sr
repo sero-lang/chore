@@ -148,6 +148,7 @@ describe "install.sh"
                     ok ((:output r).includes? (format "Downloading chore {}" test_tag))
                     ok ((:output r).includes? (format "chore {}" test_ver))
                     ok ((:output r).includes? (format "export PATH=\"{}:$PATH\"" (:install_dir r)))
+                    ok ((:output r).includes? "chore --completions")
                     ok (:installed_exists r)
                     ok (:installed_exec r)
 

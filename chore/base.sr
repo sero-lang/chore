@@ -183,3 +183,83 @@ defn make_app [name desc cs]
         :desc desc
         :chores cs
     }
+
+; Shared schema lookup helpers used by parse.sr, complete.sr, and runner.sr.
+
+anno starts_with_digit? [Str] Bool
+defn starts_with_digit? [s]
+    match (s.subs 0 1)
+        None
+            false
+        (Some ch)
+            (ch.parse_int).some?
+
+;; Looks up a chore by name in cs, returning `Some chore` or `None`.
+anno find_chore [(Vec Chore) Str] (Option Chore)
+defn find_chore [cs name]
+    anno go [Int] (Option Chore)
+    defn go [i]
+        match (cs.nth i)
+            None
+                None
+            (Some c)
+                if ((:name c).= name)
+                    Some c
+                    go (i.+ 1)
+    go 0
+
+anno find_kwarg_by_long [(Vec KwargSpec) Str] (Option KwargSpec)
+defn find_kwarg_by_long [specs target]
+    anno go [Int] (Option KwargSpec)
+    defn go [i]
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
+                if ((:long spec).= target)
+                    Some spec
+                    go (i.+ 1)
+    go 0
+
+anno find_kwarg_by_short [(Vec KwargSpec) Str] (Option KwargSpec)
+defn find_kwarg_by_short [specs target]
+    anno go [Int] (Option KwargSpec)
+    defn go [i]
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
+                if ((:short spec).= target)
+                    Some spec
+                    go (i.+ 1)
+    go 0
+
+anno find_flag_by_long [(Vec FlagSpec) Str] (Option FlagSpec)
+defn find_flag_by_long [specs target]
+    anno go [Int] (Option FlagSpec)
+    defn go [i]
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
+                if ((:long spec).= target)
+                    Some spec
+                    go (i.+ 1)
+    go 0
+
+anno find_flag_by_short [(Vec FlagSpec) Str] (Option FlagSpec)
+defn find_flag_by_short [specs target]
+    anno go [Int] (Option FlagSpec)
+    defn go [i]
+        match (specs.nth i)
+            None
+                None
+            (Some spec)
+                if ((:short spec).= target)
+                    Some spec
+                    go (i.+ 1)
+    go 0
+
+anno has_variadic_arg? [(Vec ArgSpec)] Bool
+defn has_variadic_arg? [specs]
+    specs.reduce false (fn [acc spec] (or acc (:variadic spec)))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"io"
@@ -26,6 +27,10 @@ const entrypoint = `import chore __chore_mod
 __chore_mod/load_and_run "chores.sr"
 `
 
+const standaloneEntrypoint = `import chore __chore_mod
+__chore_mod/run_standalone
+`
+
 func init() {
 	evaluator.RegisterEmbeddedModule("chore", choreFS, "chore")
 }
@@ -40,6 +45,17 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	wd, _ := os.Getwd()
+	if len(args) >= 1 && (args[0] == "--completions" || strings.HasPrefix(args[0], "--completions=")) {
+		return runner.RunSource(standaloneEntrypoint, wd, args, stdout, stderr)
+	}
+	if len(args) >= 1 && args[0] == "--complete" {
+		var buf bytes.Buffer
+		if code := runner.RunSource(entrypoint, wd, args, &buf, io.Discard); code == 0 {
+			_, _ = io.Copy(stdout, &buf)
+			return 0
+		}
+		return runner.RunSource(standaloneEntrypoint, wd, args, stdout, io.Discard)
+	}
 	return runner.RunSource(entrypoint, wd, args, stdout, stderr)
 }
 

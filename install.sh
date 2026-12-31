@@ -150,6 +150,22 @@ main() {
             printf '  export PATH="%s:$PATH"\n' "$CHORE_INSTALL_DIR"
             ;;
     esac
+
+    printf '\nEnable tab completion:\n'
+    case "${SHELL:-}" in
+        */zsh)
+            printf '  eval "$(chore --completions zsh)"   # add to ~/.zshrc\n'
+            ;;
+        */bash)
+            printf '  eval "$(chore --completions bash)"  # add to ~/.bashrc\n'
+            ;;
+        */fish)
+            printf '  chore --completions fish | source   # or save to ~/.config/fish/completions/chore.fish\n'
+            ;;
+        *)
+            printf '  chore --completions <bash|zsh|fish>\n'
+            ;;
+    esac
 }
 
 main "$@"

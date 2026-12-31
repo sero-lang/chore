@@ -3,20 +3,6 @@
 import core/io [print eprint]
 import core/os os
 
-;; Looks up a chore by name in cs, returning `Some chore` or `None`.
-anno find_chore [(Vec Chore) Str] (Option Chore)
-defn find_chore [cs name]
-    anno go [Int] (Option Chore)
-    defn go [i]
-        match (cs.nth i)
-            None
-                None
-            (Some c)
-                if ((:name c).= name)
-                    Some c
-                    go (i.+ 1)
-    go 0
-
 ;; Parses chore_argv and invokes c, mapping usage and runtime failures into a DispatchResult.
 anno dispatch_chore [App Chore (Vec Str)] DispatchResult
 defn dispatch_chore [app c chore_argv]
@@ -52,9 +38,8 @@ defn dispatch_chore [app c chore_argv]
                 (Ok _)
                     DispatchResult {:code 0 :stdout "" :stderr ""}
 
-;; Purely dispatches raw CLI argv against app (--help, --list, help <name>, or <name>).
-anno dispatch [App (Vec Str)] DispatchResult
-defn dispatch [app raw]
+anno dispatch_validated [App (Vec Str)] DispatchResult
+defn dispatch_validated [app raw]
     match (validate_app app)
         (Error msg)
             DispatchResult {:code 2 :stdout "" :stderr (format "error: {}\n" msg)}
@@ -99,16 +84,52 @@ defn dispatch [app raw]
                                 (Some c)
                                     dispatch_chore app c (raw.drop 1)
 
+;; Purely dispatches raw CLI argv against app (--help, --list, --completions, --complete, help <name>, or <name>).
+anno dispatch [App (Vec Str)] DispatchResult
+defn dispatch [app raw]
+    match (raw.nth 0)
+        (Some first)
+            cond
+                (or (first.= "--completions") (first.starts_with? "--completions="))
+                    dispatch_completions raw
+                (first.= "--complete")
+                    match (validate_app app)
+                        (Error _)
+                            dispatch_complete None raw
+                        (Ok _)
+                            dispatch_complete (Some app) raw
+                else
+                    dispatch_validated app raw
+        None
+            dispatch_validated app raw
+
+anno emit_dispatch_result [DispatchResult] Nil
+defn emit_dispatch_result [res]
+    if (((:stdout res).empty?).not)
+        print (:stdout res)
+        Nil
+    if (((:stderr res).empty?).not)
+        eprint (:stderr res)
+        Nil
+    if (((:code res).= 0).not)
+        os/exit (:code res)
+        Nil
+
 ;; Dispatches process argv (`core/os/args`) against app, prints output, and exits on non-zero status.
 anno run_app [App] Nil
 defn run_app [app]
-    let [res (dispatch app (os/args))]
-        if (((:stdout res).empty?).not)
-            print (:stdout res)
-            Nil
-        if (((:stderr res).empty?).not)
-            eprint (:stderr res)
-            Nil
-        if (((:code res).= 0).not)
-            os/exit (:code res)
-            Nil
+    emit_dispatch_result (dispatch app (os/args))
+
+;; Dispatches standalone completion requests (`--completions`, `--complete`) without a loaded chores file.
+anno run_standalone [] Nil
+defn run_standalone []
+    emit_dispatch_result (dispatch_standalone (os/args))
+
+;; Fallback runner used when chores.sr is missing or fails to parse: serves completion requests,
+;; and prints `msg` + exits 1 for all other invocations.
+anno run_without_chores [Str] Nil
+defn run_without_chores [msg]
+    let [raw (os/args)]
+        if (is_completion_argv? raw)
+            emit_dispatch_result (dispatch_standalone raw)
+            fail_and_exit msg

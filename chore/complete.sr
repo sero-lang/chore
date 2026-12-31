@@ -1,0 +1,737 @@
+; Shell tab-completion engine and script generators (bash, zsh, fish) for chore.
+
+;; A single tab-completion candidate with an optional description (used by zsh/fish).
+derive [Eq ToStr]
+    struct Candidate {
+        :value Str
+        :desc Str
+    }
+
+;; Whether the shell should fall back to filesystem path completion.
+derive [Eq ToStr]
+    enum CompleteDirective
+        NoFiles
+        DefaultFiles
+
+;; Pure output of computing tab completions for a partial CLI invocation.
+derive [Eq ToStr]
+    struct CompleteOutcome {
+        :candidates (Vec Candidate)
+        :directive CompleteDirective
+    }
+
+;; Scanner state accumulated while walking already-typed chore arguments before the cursor word.
+struct ChoreScanState {
+    :after_ddash Bool
+    :expecting_value Bool
+    :pos_count Int
+    :used_kwargs (Map Str Bool)
+    :used_flags (Map Str Bool)
+    :help_seen Bool
+}
+
+anno vec_take [(Vec Str) Int] (Vec Str)
+defn vec_take [xs n]
+    anno go [Int (Vec Str)] (Vec Str)
+    defn go [i acc]
+        if (i.>= n)
+            acc
+            match (xs.nth i)
+                None
+                    acc
+                (Some v)
+                    go (i.+ 1) (acc.conj v)
+    go 0 []
+
+anno filter_candidates [(Vec Candidate) Str] (Vec Candidate)
+defn filter_candidates [cands prefix]
+    cands.filter (fn [c] ((:value c).starts_with? prefix))
+
+anno global_flag_candidates [] (Vec Candidate)
+defn global_flag_candidates []
+    [
+        (Candidate {:value "--help" :desc "Show help"})
+        (Candidate {:value "--list" :desc "List available chores"})
+        (Candidate {:value "--version" :desc "Show version"})
+        (Candidate {:value "--completions" :desc "Print shell completion script"})
+    ]
+
+anno shell_candidates [] (Vec Candidate)
+defn shell_candidates []
+    [
+        (Candidate {:value "bash" :desc "Generate bash completions"})
+        (Candidate {:value "zsh" :desc "Generate zsh completions"})
+        (Candidate {:value "fish" :desc "Generate fish completions"})
+    ]
+
+anno chore_candidates [(Option App)] (Vec Candidate)
+defn chore_candidates [app_opt]
+    match app_opt
+        None
+            []
+        (Some app)
+            (:chores app).map (fn [c] (Candidate {:value (:name c) :desc (:doc c)}))
+
+anno lookup_chore [(Option App) Str] (Option Chore)
+defn lookup_chore [app_opt name]
+    match app_opt
+        None
+            None
+        (Some app)
+            find_chore (:chores app) name
+
+anno mark_short_cluster [(Vec FlagSpec) Str Int (Map Str Bool)] (Map Str Bool)
+defn mark_short_cluster [fl_specs s j used]
+    match (s.subs j (j.+ 1))
+        None
+            used
+        (Some ch)
+            match (find_flag_by_short fl_specs ch)
+                None
+                    mark_short_cluster fl_specs s (j.+ 1) used
+                (Some spec)
+                    mark_short_cluster fl_specs s (j.+ 1) (used.assoc (:name spec) true)
+
+anno scan_chore_prev [Chore (Vec Str)] ChoreScanState
+defn scan_chore_prev [c prev_tokens]
+    def kw_specs (:kwargs c)
+    def fl_specs (:flags c)
+
+    anno step [Int ChoreScanState] ChoreScanState
+    defn step [i st]
+        match (prev_tokens.nth i)
+            None
+                st
+            (Some tok)
+                cond
+                    (:expecting_value st)
+                        step (i.+ 1)
+                            ChoreScanState {
+                                :after_ddash (:after_ddash st)
+                                :expecting_value false
+                                :pos_count (:pos_count st)
+                                :used_kwargs (:used_kwargs st)
+                                :used_flags (:used_flags st)
+                                :help_seen (:help_seen st)
+                            }
+                    (:after_ddash st)
+                        step (i.+ 1)
+                            ChoreScanState {
+                                :after_ddash true
+                                :expecting_value false
+                                :pos_count ((:pos_count st).+ 1)
+                                :used_kwargs (:used_kwargs st)
+                                :used_flags (:used_flags st)
+                                :help_seen (:help_seen st)
+                            }
+                    (tok.= "--")
+                        step (i.+ 1)
+                            ChoreScanState {
+                                :after_ddash true
+                                :expecting_value false
+                                :pos_count (:pos_count st)
+                                :used_kwargs (:used_kwargs st)
+                                :used_flags (:used_flags st)
+                                :help_seen (:help_seen st)
+                            }
+                    (or (tok.= "--help") (tok.= "-h"))
+                        step (i.+ 1)
+                            ChoreScanState {
+                                :after_ddash false
+                                :expecting_value false
+                                :pos_count (:pos_count st)
+                                :used_kwargs (:used_kwargs st)
+                                :used_flags (:used_flags st)
+                                :help_seen true
+                            }
+                    (tok.starts_with? "--")
+                        let [long_rest (tok.trim_prefix "--")]
+                            match (long_rest.split_once "=")
+                                (Some [k _])
+                                    match (find_kwarg_by_long kw_specs k)
+                                        (Some spec)
+                                            step (i.+ 1)
+                                                ChoreScanState {
+                                                    :after_ddash false
+                                                    :expecting_value false
+                                                    :pos_count (:pos_count st)
+                                                    :used_kwargs ((:used_kwargs st).assoc (:name spec) true)
+                                                    :used_flags (:used_flags st)
+                                                    :help_seen (:help_seen st)
+                                                }
+                                        None
+                                            match (find_flag_by_long fl_specs k)
+                                                (Some spec)
+                                                    step (i.+ 1)
+                                                        ChoreScanState {
+                                                            :after_ddash false
+                                                            :expecting_value false
+                                                            :pos_count (:pos_count st)
+                                                            :used_kwargs (:used_kwargs st)
+                                                            :used_flags ((:used_flags st).assoc (:name spec) true)
+                                                            :help_seen (:help_seen st)
+                                                        }
+                                                None
+                                                    step (i.+ 1) st
+                                None
+                                    match (find_flag_by_long fl_specs long_rest)
+                                        (Some spec)
+                                            step (i.+ 1)
+                                                ChoreScanState {
+                                                    :after_ddash false
+                                                    :expecting_value false
+                                                    :pos_count (:pos_count st)
+                                                    :used_kwargs (:used_kwargs st)
+                                                    :used_flags ((:used_flags st).assoc (:name spec) true)
+                                                    :help_seen (:help_seen st)
+                                                }
+                                        None
+                                            match (find_kwarg_by_long kw_specs long_rest)
+                                                (Some spec)
+                                                    step (i.+ 1)
+                                                        ChoreScanState {
+                                                            :after_ddash false
+                                                            :expecting_value true
+                                                            :pos_count (:pos_count st)
+                                                            :used_kwargs ((:used_kwargs st).assoc (:name spec) true)
+                                                            :used_flags (:used_flags st)
+                                                            :help_seen (:help_seen st)
+                                                        }
+                                                None
+                                                    step (i.+ 1) st
+                    (and (tok.starts_with? "-") ((tok.= "-").not))
+                        let [short_rest (tok.trim_prefix "-")]
+                            if (starts_with_digit? short_rest)
+                                step (i.+ 1)
+                                    ChoreScanState {
+                                        :after_ddash false
+                                        :expecting_value false
+                                        :pos_count ((:pos_count st).+ 1)
+                                        :used_kwargs (:used_kwargs st)
+                                        :used_flags (:used_flags st)
+                                        :help_seen (:help_seen st)
+                                    }
+                                match (short_rest.split_once "=")
+                                    (Some [k _])
+                                        match (find_kwarg_by_short kw_specs k)
+                                            (Some spec)
+                                                step (i.+ 1)
+                                                    ChoreScanState {
+                                                        :after_ddash false
+                                                        :expecting_value false
+                                                        :pos_count (:pos_count st)
+                                                        :used_kwargs ((:used_kwargs st).assoc (:name spec) true)
+                                                        :used_flags (:used_flags st)
+                                                        :help_seen (:help_seen st)
+                                                    }
+                                            None
+                                                match (find_flag_by_short fl_specs k)
+                                                    (Some spec)
+                                                        step (i.+ 1)
+                                                            ChoreScanState {
+                                                                :after_ddash false
+                                                                :expecting_value false
+                                                                :pos_count (:pos_count st)
+                                                                :used_kwargs (:used_kwargs st)
+                                                                :used_flags ((:used_flags st).assoc (:name spec) true)
+                                                                :help_seen (:help_seen st)
+                                                            }
+                                                    None
+                                                        step (i.+ 1) st
+                                    None
+                                        if ((short_rest.count).= 1)
+                                            match (find_flag_by_short fl_specs short_rest)
+                                                (Some spec)
+                                                    step (i.+ 1)
+                                                        ChoreScanState {
+                                                            :after_ddash false
+                                                            :expecting_value false
+                                                            :pos_count (:pos_count st)
+                                                            :used_kwargs (:used_kwargs st)
+                                                            :used_flags ((:used_flags st).assoc (:name spec) true)
+                                                            :help_seen (:help_seen st)
+                                                        }
+                                                None
+                                                    match (find_kwarg_by_short kw_specs short_rest)
+                                                        (Some spec)
+                                                            step (i.+ 1)
+                                                                ChoreScanState {
+                                                                    :after_ddash false
+                                                                    :expecting_value true
+                                                                    :pos_count (:pos_count st)
+                                                                    :used_kwargs ((:used_kwargs st).assoc (:name spec) true)
+                                                                    :used_flags (:used_flags st)
+                                                                    :help_seen (:help_seen st)
+                                                                }
+                                                        None
+                                                            step (i.+ 1) st
+                                            step (i.+ 1)
+                                                ChoreScanState {
+                                                    :after_ddash false
+                                                    :expecting_value false
+                                                    :pos_count (:pos_count st)
+                                                    :used_kwargs (:used_kwargs st)
+                                                    :used_flags (mark_short_cluster fl_specs short_rest 0 (:used_flags st))
+                                                    :help_seen (:help_seen st)
+                                                }
+                    else
+                        step (i.+ 1)
+                            ChoreScanState {
+                                :after_ddash false
+                                :expecting_value false
+                                :pos_count ((:pos_count st).+ 1)
+                                :used_kwargs (:used_kwargs st)
+                                :used_flags (:used_flags st)
+                                :help_seen (:help_seen st)
+                            }
+
+    step 0
+        ChoreScanState {
+            :after_ddash false
+            :expecting_value false
+            :pos_count 0
+            :used_kwargs ((Map Str Bool).empty)
+            :used_flags ((Map Str Bool).empty)
+            :help_seen false
+        }
+
+anno remaining_chore_option_candidates [Chore ChoreScanState Bool] (Vec Candidate)
+defn remaining_chore_option_candidates [c st include_help]
+    def kw_cands
+        ((:kwargs c).filter (fn [k] (or (:repeatable k) (((:used_kwargs st).has? (:name k)).not)))).map
+            fn [k]
+                Candidate {:value (format "--{}" (:long k)) :desc (:desc k)}
+    def fl_cands
+        ((:flags c).filter (fn [f] (((:used_flags st).has? (:name f)).not))).map
+            fn [f]
+                Candidate {:value (format "--{}" (:long f)) :desc (:desc f)}
+    def base (kw_cands.concat fl_cands)
+    if (and include_help ((:help_seen st).not))
+        base.conj (Candidate {:value "--help" :desc "Show help for this chore"})
+        base
+
+anno inline_kwarg_assignment? [Chore Str] Bool
+defn inline_kwarg_assignment? [c cur]
+    cond
+        (cur.starts_with? "--")
+            match ((cur.trim_prefix "--").split_once "=")
+                (Some [k _])
+                    (find_kwarg_by_long (:kwargs c) k).some?
+                None
+                    false
+        (and (cur.starts_with? "-") ((cur.= "-").not))
+            let [short_rest (cur.trim_prefix "-")]
+                if (starts_with_digit? short_rest)
+                    false
+                    match (short_rest.split_once "=")
+                        (Some [k _])
+                            (find_kwarg_by_short (:kwargs c) k).some?
+                        None
+                            false
+        else
+            false
+
+anno inline_option_assignment? [Str] Bool
+defn inline_option_assignment? [cur]
+    cond
+        (cur.starts_with? "--")
+            (cur.trim_prefix "--").includes? "="
+        (and (cur.starts_with? "-") ((cur.= "-").not))
+            let [short_rest (cur.trim_prefix "-")]
+                and ((starts_with_digit? short_rest).not) (short_rest.includes? "=")
+        else
+            false
+
+anno complete_chore_args [Chore (Vec Str) Str] CompleteOutcome
+defn complete_chore_args [c rest_prev cur]
+    def st (scan_chore_prev c rest_prev)
+    def accepts_more_pos (or (has_variadic_arg? (:args c)) ((:pos_count st).< ((:args c).count)))
+    cond
+        (:expecting_value st)
+            CompleteOutcome {:candidates [] :directive DefaultFiles}
+        (:after_ddash st)
+            if accepts_more_pos
+                CompleteOutcome {:candidates [] :directive DefaultFiles}
+                CompleteOutcome {:candidates [] :directive NoFiles}
+        (inline_option_assignment? cur)
+            if (inline_kwarg_assignment? c cur)
+                CompleteOutcome {:candidates [] :directive DefaultFiles}
+                CompleteOutcome {:candidates [] :directive NoFiles}
+        (cur.starts_with? "-")
+            CompleteOutcome {
+                :candidates (filter_candidates (remaining_chore_option_candidates c st true) cur)
+                :directive NoFiles
+            }
+        accepts_more_pos
+            CompleteOutcome {:candidates [] :directive DefaultFiles}
+        (cur.empty?)
+            CompleteOutcome {
+                :candidates (remaining_chore_option_candidates c st false)
+                :directive NoFiles
+            }
+        else
+            CompleteOutcome {:candidates [] :directive NoFiles}
+
+;; Purely computes completion candidates and file-fallback directive for partial CLI tokens.
+;; `words` holds all tokens after `chore` up to and including the cursor token.
+anno complete_argv [(Option App) (Vec Str)] CompleteOutcome
+defn complete_argv [app_opt words]
+    def n (words.count)
+    def prev (if (n.<= 1) [] (vec_take words (n.- 1)))
+    def cur (if (n.= 0) "" ((words.nth (n.- 1)).unwrap_or ""))
+    match (prev.nth 0)
+        None
+            if (cur.starts_with? "-")
+                CompleteOutcome {
+                    :candidates (filter_candidates (global_flag_candidates) cur)
+                    :directive NoFiles
+                }
+                CompleteOutcome {
+                    :candidates (filter_candidates (chore_candidates app_opt) cur)
+                    :directive NoFiles
+                }
+        (Some first)
+            cond
+                (first.= "--completions")
+                    if ((prev.count).= 1)
+                        CompleteOutcome {
+                            :candidates (filter_candidates (shell_candidates) cur)
+                            :directive NoFiles
+                        }
+                        CompleteOutcome {:candidates [] :directive NoFiles}
+                (first.= "help")
+                    if ((prev.count).= 1)
+                        CompleteOutcome {
+                            :candidates (filter_candidates (chore_candidates app_opt) cur)
+                            :directive NoFiles
+                        }
+                        CompleteOutcome {:candidates [] :directive NoFiles}
+                (first.starts_with? "-")
+                    CompleteOutcome {:candidates [] :directive NoFiles}
+                else
+                    match (lookup_chore app_opt first)
+                        None
+                            CompleteOutcome {:candidates [] :directive NoFiles}
+                        (Some c)
+                            complete_chore_args c (prev.drop 1) cur
+
+anno sanitize_desc [Str] Str
+defn sanitize_desc [s]
+    ((((s.replace "\r\n" " ").replace "\n" " ").replace "\r" " ").replace "\t" " ").trim
+
+anno escape_zsh_value [Str] Str
+defn escape_zsh_value [s]
+    (s.replace "\\" "\\\\").replace ":" "\\:"
+
+anno format_candidate_line [Str Candidate] Str
+defn format_candidate_line [shell cand]
+    def val (:value cand)
+    def desc (sanitize_desc (:desc cand))
+    cond
+        (shell.= "zsh")
+            let [esc_val (escape_zsh_value val)]
+                if (desc.empty?)
+                    esc_val
+                    format "{}:{}" esc_val desc
+        (shell.= "fish")
+            if (desc.empty?)
+                val
+                format "{}\t{}" val desc
+        else
+            val
+
+;; Formats a CompleteOutcome using the first-line directive protocol consumed by the shell adapters.
+anno format_complete_output [Str CompleteOutcome] Str
+defn format_complete_output [shell outcome]
+    def header
+        match (:directive outcome)
+            DefaultFiles
+                "files"
+            NoFiles
+                "nofiles"
+    def cand_lines ((:candidates outcome).map (fn [c] (format_candidate_line shell c)))
+    def all_lines ([header].concat cand_lines)
+    ("\n".join all_lines).concat "\n"
+
+anno bash_completion_script [] Str
+defn bash_completion_script []
+    ("\n".join [
+        "# bash completion for chore"
+        "# Enable with: eval \"$(chore --completions bash)\""
+        ""
+        "_chore_completions() {"
+        "    local cur=\"${COMP_WORDS[COMP_CWORD]}\""
+        "    local -a raw_words=()"
+        "    local i=1"
+        "    while [ \"$i\" -le \"$COMP_CWORD\" ]; do"
+        "        if [ \"$i\" -lt \"$COMP_CWORD\" ] && [ \"${COMP_WORDS[$i]}\" = \"=\" ] && [ \"${#raw_words[@]}\" -gt 0 ]; then"
+        "            local last_idx=$((${#raw_words[@]} - 1))"
+        "            raw_words[$last_idx]=\"${raw_words[$last_idx]}=${COMP_WORDS[$((i + 1))]}\""
+        "            i=$((i + 2))"
+        "        elif [ \"$i\" -eq \"$COMP_CWORD\" ] && [ \"${COMP_WORDS[$i]}\" = \"=\" ] && [ \"${#raw_words[@]}\" -gt 0 ]; then"
+        "            local last_idx=$((${#raw_words[@]} - 1))"
+        "            raw_words[$last_idx]=\"${raw_words[$last_idx]}=\""
+        "            i=$((i + 1))"
+        "        else"
+        "            raw_words+=(\"${COMP_WORDS[$i]}\")"
+        "            i=$((i + 1))"
+        "        fi"
+        "    done"
+        ""
+        "    COMPREPLY=()"
+        "    local out"
+        "    out=$(chore --complete bash -- \"${raw_words[@]}\" 2>/dev/null) || return 0"
+        "    [ -z \"$out\" ] && return 0"
+        ""
+        "    local line directive=\"\" first=1"
+        "    while IFS= read -r line; do"
+        "        if [ \"$first\" -eq 1 ]; then"
+        "            directive=\"$line\""
+        "            first=0"
+        "        elif [ -n \"$line\" ]; then"
+        "            COMPREPLY+=(\"$line\")"
+        "        fi"
+        "    done <<< \"$out\""
+        ""
+        "    if [ \"$directive\" = \"files\" ]; then"
+        "        case \"$cur\" in"
+        "            \"=\")"
+        "                local f has_dir=0"
+        "                while IFS= read -r f; do"
+        "                    if [ -d \"$f\" ]; then"
+        "                        COMPREPLY+=(\"=${f}/\")"
+        "                        has_dir=1"
+        "                    else"
+        "                        COMPREPLY+=(\"=${f}\")"
+        "                    fi"
+        "                done < <(compgen -f -- \"\")"
+        "                if [ \"$has_dir\" -eq 1 ] && type compopt >/dev/null 2>&1; then"
+        "                    compopt -o nospace 2>/dev/null || true"
+        "                fi"
+        "                ;;"
+        "            -*=*)"
+        "                local prefix=\"${cur%%=*}=\""
+        "                local path_part=\"${cur#*=}\""
+        "                local f has_dir=0"
+        "                while IFS= read -r f; do"
+        "                    if [ -d \"$f\" ]; then"
+        "                        COMPREPLY+=(\"${prefix}${f}/\")"
+        "                        has_dir=1"
+        "                    else"
+        "                        COMPREPLY+=(\"${prefix}${f}\")"
+        "                    fi"
+        "                done < <(compgen -f -- \"$path_part\")"
+        "                if [ \"$has_dir\" -eq 1 ] && type compopt >/dev/null 2>&1; then"
+        "                    compopt -o nospace 2>/dev/null || true"
+        "                fi"
+        "                ;;"
+        "            *)"
+        "                if type compopt >/dev/null 2>&1 && compopt -o default 2>/dev/null; then"
+        "                    :"
+        "                else"
+        "                    local f"
+        "                    while IFS= read -r f; do"
+        "                        COMPREPLY+=(\"$f\")"
+        "                    done < <(compgen -f -- \"$cur\")"
+        "                fi"
+        "                ;;"
+        "        esac"
+        "    fi"
+        "}"
+        ""
+        "complete -F _chore_completions chore"
+    ]).concat "\n"
+
+anno zsh_completion_script [] Str
+defn zsh_completion_script []
+    ("\n".join [
+        "#compdef chore"
+        "# zsh completion for chore"
+        "# Enable with: eval \"$(chore --completions zsh)\""
+        ""
+        "_chore() {"
+        "    local -a items"
+        "    local line directive=\"\" first=1"
+        "    while IFS= read -r line; do"
+        "        if (( first )); then"
+        "            directive=\"$line\""
+        "            first=0"
+        "        elif [[ -n \"$line\" ]]; then"
+        "            items+=(\"$line\")"
+        "        fi"
+        "    done < <(chore --complete zsh -- \"${(@)words[2,$CURRENT]}\" 2>/dev/null)"
+        ""
+        "    if (( ${#items} > 0 )); then"
+        "        _describe -V -t chore 'chore' items"
+        "    fi"
+        ""
+        "    if [[ \"$directive\" == \"files\" ]]; then"
+        "        [[ \"${words[$CURRENT]}\" == -*=* ]] && compset -P '[^=]*='"
+        "        _files"
+        "    fi"
+        "}"
+        ""
+        "if [[ \"${funcstack[1]:-}\" == \"_chore\" ]]; then"
+        "    _chore \"$@\""
+        "else"
+        "    compdef _chore chore"
+        "fi"
+    ]).concat "\n"
+
+anno fish_completion_script [] Str
+defn fish_completion_script []
+    ("\n".join [
+        "# fish completion for chore"
+        "# Enable with: chore --completions fish | source"
+        ""
+        "function __chore_complete"
+        "    set -l tokens (commandline -opc)"
+        "    set -l cur (commandline -ct)"
+        "    set -l args"
+        "    if test (count $tokens) -gt 1"
+        "        set args $tokens[2..-1]"
+        "    end"
+        "    set args $args \"$cur\""
+        ""
+        "    set -l lines (chore --complete fish -- $args 2>/dev/null)"
+        "    if test (count $lines) -eq 0"
+        "        return"
+        "    end"
+        ""
+        "    set -l directive $lines[1]"
+        "    if test (count $lines) -gt 1"
+        "        printf '%s\\n' $lines[2..-1]"
+        "    end"
+        ""
+        "    if test \"$directive\" = \"files\""
+        "        if string match -qr '^-.*=' -- \"$cur\""
+        "            set -l prefix (string replace -r '=.*$' '=' -- \"$cur\")"
+        "            set -l path_part (string replace -r '^[^=]*=' '' -- \"$cur\")"
+        "            for f in (__fish_complete_path \"$path_part\")"
+        "                printf '%s%s\\n' \"$prefix\" \"$f\""
+        "            end"
+        "        else"
+        "            __fish_complete_path \"$cur\""
+        "        end"
+        "    end"
+        "end"
+        ""
+        "complete -c chore -e"
+        "complete -c chore -f -k -a '(__chore_complete)'"
+    ]).concat "\n"
+
+;; Returns the completion script for `shell` ("bash", "zsh", or "fish").
+anno completion_script [Str] (Result Str Str)
+defn completion_script [shell]
+    cond
+        (shell.= "bash")
+            Ok (bash_completion_script)
+        (shell.= "zsh")
+            Ok (zsh_completion_script)
+        (shell.= "fish")
+            Ok (fish_completion_script)
+        else
+            Error (format "unsupported shell '{}' (expected bash, zsh, or fish)" shell)
+
+anno supported_shell? [Str] Bool
+defn supported_shell? [shell]
+    or (shell.= "bash") (or (shell.= "zsh") (shell.= "fish"))
+
+;; Dispatches `chore --completions <shell>` (and `--completions=<shell>`).
+anno dispatch_completions [(Vec Str)] DispatchResult
+defn dispatch_completions [raw]
+    def first ((raw.nth 0).unwrap_or "")
+    if (first.starts_with? "--completions=")
+        match (raw.nth 1)
+            (Some extra)
+                DispatchResult {
+                    :code 2
+                    :stdout ""
+                    :stderr (format "error: unexpected argument for --completions: {}\n" extra)
+                }
+            None
+                let [shell (first.trim_prefix "--completions=")]
+                    if (shell.empty?)
+                        DispatchResult {
+                            :code 2
+                            :stdout ""
+                            :stderr "error: --completions requires a shell name (bash, zsh, or fish)\n"
+                        }
+                        match (completion_script shell)
+                            (Ok script)
+                                DispatchResult {:code 0 :stdout script :stderr ""}
+                            (Error msg)
+                                DispatchResult {:code 2 :stdout "" :stderr (format "error: {}\n" msg)}
+        match (raw.nth 1)
+            None
+                DispatchResult {
+                    :code 2
+                    :stdout ""
+                    :stderr "error: --completions requires a shell name (bash, zsh, or fish)\n"
+                }
+            (Some shell)
+                match (raw.nth 2)
+                    (Some extra)
+                        DispatchResult {
+                            :code 2
+                            :stdout ""
+                            :stderr (format "error: unexpected argument for --completions: {}\n" extra)
+                        }
+                    None
+                        match (completion_script shell)
+                            (Ok script)
+                                DispatchResult {:code 0 :stdout script :stderr ""}
+                            (Error msg)
+                                DispatchResult {:code 2 :stdout "" :stderr (format "error: {}\n" msg)}
+
+;; Dispatches internal `chore --complete <shell> [--] [words...]`.
+;; Always exits 0 without stderr noise so Tab completion fails silently on malformed queries.
+anno dispatch_complete [(Option App) (Vec Str)] DispatchResult
+defn dispatch_complete [app_opt raw]
+    match (raw.nth 1)
+        None
+            DispatchResult {:code 0 :stdout "" :stderr ""}
+        (Some shell)
+            if ((supported_shell? shell).not)
+                DispatchResult {:code 0 :stdout "" :stderr ""}
+                do
+                    def after_shell (raw.drop 2)
+                    def words
+                        match (after_shell.nth 0)
+                            (Some tok)
+                                if (tok.= "--")
+                                    after_shell.drop 1
+                                    after_shell
+                            None
+                                after_shell
+                    def outcome (complete_argv app_opt words)
+                    DispatchResult {
+                        :code 0
+                        :stdout (format_complete_output shell outcome)
+                        :stderr ""
+                    }
+
+;; Returns true if raw argv is a standalone completion request (`--completions` or `--complete`).
+anno is_completion_argv? [(Vec Str)] Bool
+defn is_completion_argv? [raw]
+    match (raw.nth 0)
+        None
+            false
+        (Some first)
+            or (first.= "--completions")
+                (or (first.starts_with? "--completions=") (first.= "--complete"))
+
+;; Dispatches standalone completion commands without a loaded chores App.
+anno dispatch_standalone [(Vec Str)] DispatchResult
+defn dispatch_standalone [raw]
+    match (raw.nth 0)
+        None
+            DispatchResult {:code 0 :stdout "" :stderr ""}
+        (Some first)
+            cond
+                (or (first.= "--completions") (first.starts_with? "--completions="))
+                    dispatch_completions raw
+                (first.= "--complete")
+                    dispatch_complete None raw
+                else
+                    DispatchResult {:code 0 :stdout "" :stderr ""}

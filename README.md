@@ -103,17 +103,60 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/chore .
 chore --version
 ```
 
+### Shell completion
+
+`chore` supports dynamic tab completion for `bash`, `zsh`, and `fish` (completing chore names from `./chores.sr`, per-chore `--options`, `help <chore>`, inline descriptions in `zsh`/`fish`, and file paths for positional arguments and option values).
+
+**zsh** (add to `~/.zshrc`, after `compinit`):
+
+```zsh
+eval "$(chore --completions zsh)"
+```
+
+Or save to a directory on your `$fpath` as `_chore`:
+
+```zsh
+chore --completions zsh > ~/.zsh/completions/_chore
+```
+
+**bash** (add to `~/.bashrc`):
+
+```bash
+eval "$(chore --completions bash)"
+```
+
+Or save to your user bash-completion directory:
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+chore --completions bash > ~/.local/share/bash-completion/completions/chore
+```
+
+**fish** (autoloaded lazily on first Tab):
+
+```fish
+mkdir -p ~/.config/fish/completions
+chore --completions fish > ~/.config/fish/completions/chore.fish
+```
+
+Or load directly in `~/.config/fish/config.fish`:
+
+```fish
+chore --completions fish | source
+```
+
 ## Usage
 
 Run from any directory containing a `chores.sr`:
 
 ```bash
-chore               # print help
-chore --list        # list available chores
-chore --help        # show usage and chores
-chore help build    # show detailed help for a chore
+chore                       # print help
+chore --list                # list available chores
+chore --help                # show usage and chores
+chore help build            # show detailed help for a chore
 chore build -o ./mybin
-chore --version     # print version info
+chore --completions zsh     # print shell completion script (bash, zsh, fish)
+chore --version             # print version info
 ```
 
 ## Development
