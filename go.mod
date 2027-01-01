@@ -3,7 +3,7 @@ module github.com/sero-lang/chore
 go 1.24
 
 require (
-	github.com/sero-lang/sero v0.1.0-alpha.2
+	github.com/sero-lang/sero v0.1.0-alpha.3
 	github.com/stretchr/testify v1.8.4
 )
 

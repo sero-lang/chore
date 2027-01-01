@@ -1,2 +1,3 @@
-package "github.com/sero-lang/chore"
+name "chore"
+uri "https://github.com/sero-lang/chore"
 main "bin/chore"

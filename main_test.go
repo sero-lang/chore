@@ -26,7 +26,8 @@ func TestVersionFlags(t *testing.T) {
 
 func TestEmbeddedChoreRunnerEndToEnd(t *testing.T) {
 	workDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workDir, "pkg.xdn"), []byte(`package "example.com/demo"
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "pkg.xdn"), []byte(`name "demo"
+uri "https://example.com/demo"
 `), 0o644))
 	helperDir := filepath.Join(workDir, "helpers")
 	require.NoError(t, os.MkdirAll(helperDir, 0o755))
