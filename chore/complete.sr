@@ -274,7 +274,7 @@ defn scan_chore_prev [c prev_tokens]
                                                     :used_flags (mark_short_cluster fl_specs short_rest 0 (:used_flags st))
                                                     :help_seen (:help_seen st)
                                                 }
-                    else
+                    true
                         step (i.+ 1)
                             ChoreScanState {
                                 :after_ddash false
@@ -328,7 +328,7 @@ defn inline_kwarg_assignment? [c cur]
                             (find_kwarg_by_short (:kwargs c) k).some?
                         None
                             false
-        else
+        true
             false
 
 anno inline_option_assignment? [Str] Bool
@@ -339,7 +339,7 @@ defn inline_option_assignment? [cur]
         (and (cur.starts_with? "-") ((cur.= "-").not))
             let [short_rest (cur.trim_prefix "-")]
                 and ((starts_with_digit? short_rest).not) (short_rest.includes? "=")
-        else
+        true
             false
 
 anno complete_chore_args [Chore (Vec Str) Str] CompleteOutcome
@@ -369,7 +369,7 @@ defn complete_chore_args [c rest_prev cur]
                 :candidates (remaining_chore_option_candidates c st false)
                 :directive NoFiles
             }
-        else
+        true
             CompleteOutcome {:candidates [] :directive NoFiles}
 
 ;; Purely computes completion candidates and file-fallback directive for partial CLI tokens.
@@ -408,7 +408,7 @@ defn complete_argv [app_opt words]
                         CompleteOutcome {:candidates [] :directive NoFiles}
                 (first.starts_with? "-")
                     CompleteOutcome {:candidates [] :directive NoFiles}
-                else
+                true
                     match (lookup_chore app_opt first)
                         None
                             CompleteOutcome {:candidates [] :directive NoFiles}
@@ -437,7 +437,7 @@ defn format_candidate_line [shell cand]
             if (desc.empty?)
                 val
                 format "{}\t{}" val desc
-        else
+        true
             val
 
 ;; Formats a CompleteOutcome using the first-line directive protocol consumed by the shell adapters.
@@ -630,7 +630,7 @@ defn completion_script [shell]
             Ok (zsh_completion_script)
         (shell.= "fish")
             Ok (fish_completion_script)
-        else
+        true
             Error (format "unsupported shell '{}' (expected bash, zsh, or fish)" shell)
 
 anno supported_shell? [Str] Bool
@@ -733,5 +733,5 @@ defn dispatch_standalone [raw]
                     dispatch_completions raw
                 (first.= "--complete")
                     dispatch_complete None raw
-                else
+                true
                     DispatchResult {:code 0 :stdout "" :stderr ""}

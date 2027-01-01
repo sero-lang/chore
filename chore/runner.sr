@@ -67,7 +67,7 @@ defn dispatch_validated [app raw]
                                             }
                                         (Some c)
                                             DispatchResult {:code 0 :stdout (format_chore_help app c) :stderr ""}
-                        else
+                        true
                             match (find_chore (:chores app) first)
                                 None
                                     if (first.starts_with? "-")
@@ -98,7 +98,7 @@ defn dispatch [app raw]
                             dispatch_complete None raw
                         (Ok _)
                             dispatch_complete (Some app) raw
-                else
+                true
                     dispatch_validated app raw
         None
             dispatch_validated app raw

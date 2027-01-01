@@ -130,7 +130,7 @@ defn parse_chore_argv [c raw]
                                                         Error (usage_failure (format "flag -{} does not take a value" k))
                                             (Some spec)
                                                 step (i.+ 1) pos (kw.conj [(:name spec) v]) fl
-                    else
+                    true
                         step (i.+ 1) (pos.conj tok) kw fl
 
     step 0 [] [] []

@@ -106,7 +106,7 @@ defn run_install_case [corrupt_checksum pinned_version]
                                     Response.bytes 200 "application/gzip" (:archive built)
                                 (p.= checksums_path)
                                     Response.text 200 (format "{}  {}\n" served_sha archive_name)
-                                else
+                                true
                                     Response.text 404 "not found"
                         spawn
                             (serve_listener ln (ServerConfig.new addr) handler).map_err (fn [e] (e.message))

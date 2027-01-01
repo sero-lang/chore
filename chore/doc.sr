@@ -69,7 +69,7 @@ defn format_arg_usage [arg_specs]
                         format " [{}...: {}]" (:name a) (:type_name a)
                     (:required a)
                         format " <{}: {}>" (:name a) (:type_name a)
-                    else
+                    true
                         format " [{}: {}]" (:name a) (:type_name a)
             acc.concat piece
 
@@ -86,7 +86,7 @@ defn format_desc_suffix [desc required default_doc]
             tag
         (tag.empty?)
             desc
-        else
+        true
             format "{} {}" desc tag
 
 anno max_row_widths [(Vec [Str Str Str])] [Int Int]

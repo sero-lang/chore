@@ -97,7 +97,7 @@ defn check_long_flag [chore_name var_name long_str at seen]
         ((seen.get long_str).some?)
             let [prev ((seen.get long_str).unwrap_or "")]
                 {:seen seen :err (Some (merr (format "chore '{}': duplicate long flag '--{}' (used by '{}' and '{}')" chore_name long_str prev var_name) at))}
-        else
+        true
             {:seen (seen.assoc long_str var_name) :err None}
 
 anno check_short_flag [Str Str Str Expr (Map Str Str)] {:seen (Map Str Str) :err (Option MacroError)}
@@ -110,7 +110,7 @@ defn check_short_flag [chore_name var_name short_str at seen]
         ((seen.get short_str).some?)
             let [prev ((seen.get short_str).unwrap_or "")]
                 {:seen seen :err (Some (merr (format "chore '{}': duplicate short flag '-{}' (used by '{}' and '{}')" chore_name short_str prev var_name) at))}
-        else
+        true
             {:seen (seen.assoc short_str var_name) :err None}
 
 anno check_option_pair [Str Str Expr (Option Expr) (Option Expr) Str Str (Map Str Str) (Map Str Str) (Vec MacroError)] {:long_str Str :short_str Str :seen_longs (Map Str Str) :seen_shorts (Map Str Str) :errs (Vec MacroError)}
@@ -199,7 +199,7 @@ defn analyze_params [chore_name rest arg_idx parsed pos_args seen_longs seen_sho
                                                                 errs1.conj (merr (format "chore '{}': Bool flag '{}' does not accept :default (flags always default to false)" chore_name var_name) def_expr)
                                                             (:optional tinfo)
                                                                 errs1.conj (merr (format "chore '{}': parameter '{}' of type {} cannot specify :default" chore_name var_name (:type_name tinfo)) def_expr)
-                                                            else
+                                                            true
                                                                 errs1
                                             cond
                                                 (kind.= :bool)
@@ -240,7 +240,7 @@ defn analyze_params [chore_name rest arg_idx parsed pos_args seen_longs seen_sho
                                                              :def_opt def_opt
                                                          })]
                                                         analyze_params chore_name tail arg_idx (parsed.conj pinfo) pos_args (:seen_longs checked) (:seen_shorts checked) (:errs checked)
-                                                else
+                                                true
                                                     let [pinfo (ChoreParamInfo {
                                                              :var_sym var_sym
                                                              :var_name var_name
@@ -341,7 +341,7 @@ defmacro defchore [name params ..body]
                 `(~arg_option_int ~in_sym ~arg_idx ~var_name)
             (kind.= :vec_str)
                 `(~arg_vec_str ~in_sym ~arg_idx)
-            else
+            true
                 `(~arg_vec_int ~in_sym ~arg_idx ~var_name)
 
     anno kwarg_decoder [Keyword Str Str (Option Expr)] Expr
@@ -365,7 +365,7 @@ defmacro defchore [name params ..body]
                 `(~kwarg_option_int ~in_sym ~var_name ~label_str)
             (kind.= :vec_str)
                 `(~kwarg_vec_str ~in_sym ~var_name)
-            else
+            true
                 `(~kwarg_vec_int ~in_sym ~var_name ~label_str)
 
     anno build_specs [(List ChoreParamInfo) (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec Expr) (Vec {:mode Keyword :val_sym Symbol :expr Expr})] {:param_syms (Vec Expr) :param_types (Vec Expr) :arg_specs (Vec Expr) :kwarg_specs (Vec Expr) :flag_specs (Vec Expr) :steps (Vec {:mode Keyword :val_sym Symbol :expr Expr})}
@@ -410,7 +410,7 @@ defmacro defchore [name params ..body]
                                 , (kwarg_specs.conj spec_ast)
                                 , flag_specs
                                 , (steps.conj step_rec)
-                    else
+                    true
                         let [required (and ((:optional p).not) (((:def_opt p).some?).not))
                              def_doc (def_doc_ast (:def_opt p))
                              decoder (arg_decoder (:kind p) (:arg_idx p) var_name (:def_opt p))
