@@ -143,51 +143,33 @@ defn bump_semver [cur raw_part raw_pre]
             true
                 Error (format "Invalid version part '{}': expected prerelease, patch, minor, or major" part)
 
-;; Build standalone chore binary
-defchore build [
-    [out Str {:short "o" :default "dist/chore" :desc "Output binary path"}]]
-    $ env CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ~out "."
+;; Run all Sero test suites
+defchore test [
+    [verbose Bool {:short "v" :desc "Show verbose test output"}]]
+    if verbose
+        $ sero test -v
+        $ sero test
 
-;; Install chore onto PATH via go install
+;; Install chore executable into ~/.local/bin via sero install
 defchore install []
-    $ go install "."
+    $ sero install "."
 
-;; Run Go and embedded Sero tests
-defchore test []
-    $ go test "./..."
+;; Uninstall chore executable from ~/.local/bin
+defchore uninstall []
+    $ sero uninstall chore
 
-;; Run self-hosted Sero test suites directly
-defchore test-sero []
-    $ sero test
-
-;; Format Go source files
-defchore fmt []
-    $ go fmt "./..."
-
-;; Run go vet
-defchore vet []
-    $ go vet "./..."
-
-;; Check formatting, vet, and run tests
+;; Run tests and verify the chore CLI entrypoint
 defchore check []
-    try [out (($! gofmt -l ".").map_err ExecError.message)]
-        def unformatted (((:stdout out).to_utf8_lossy).trim)
-        if ((unformatted.empty?).not)
-            Error (format "Unformatted Go files:\n{}" unformatted)
-            try [_ (vet)
-                 _ (test)]
-                Ok Nil
-
-;; Build a local GoReleaser snapshot
-defchore release-snapshot []
-    $ goreleaser release --snapshot --clean
+    try [_ (test true)
+         _ (($! sero run -- --list).map_err ExecError.message)]
+        Ok Nil
 
 ;; Bump semver and create an annotated git tag
 defchore bump [
     [part Str {:short "p" :default "" :desc "Version part: prerelease, patch, minor, major (auto: prerelease on pre-tags, else patch)"}]
     [pre Str {:short "r" :default "" :desc "Prerelease label (e.g. alpha, beta, rc)"}]
     [dry_run Bool {:short "n" :desc "Preview next tag without running checks, tagging, or pushing"}]
-    [push Bool {:short "P" :desc "Push created tag to origin (triggers Release workflow)"}]]
+    [push Bool {:short "P" :desc "Push created tag to origin"}]]
     try [tags_out (($! git tag --list "v*").map_err ExecError.message)
          status_out (($! git status --porcelain).map_err ExecError.message)]
         def raw_tags (((:stdout tags_out).to_utf8_lossy).split_lines)
@@ -222,9 +204,5 @@ defchore bump [
                                     println (format "Pushed tag {} to origin" next_tag)
                                     Ok Nil
                                 do
-                                    println (format "Run `git push origin {}` to trigger the release workflow." next_tag)
+                                    println (format "Run `git push origin {}` to publish the release tag." next_tag)
                                     Ok Nil
-
-;; Remove build artifacts
-defchore clean []
-    $ rm -rf dist

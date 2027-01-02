@@ -57,16 +57,19 @@ defn fail_and_exit [msg]
     eprintln msg
     os/exit 1
 
-;; Macro-time loader invoked by the `chore` executable script.
-;; Reads, parses, and augments path during Phase 1 macro expansion, returning the
+;; Macro-time loader invoked by the `chore` entrypoint (`main.sr`).
+;; Serves standalone completion commands without touching `chores.sr`; otherwise
+;; reads, parses, and augments path during Phase 1 macro expansion, returning the
 ;; full `(do ...)` program AST directly (or a fallback handler on error).
 defmacro load_and_run [path]
-    match path
-        (Str path_str)
-            match (load_chores_ast path_str)
-                (Ok ast_prog)
-                    ast_prog
-                (Error msg)
-                    `(__chore_mod/run_without_chores ~msg)
-        _
-            `(~fail_and_exit "chore: load_and_run expects a string path")
+    if (needs_standalone_dispatch? (os/args))
+        `(__chore_mod/run_standalone)
+        match path
+            (Str path_str)
+                match (load_chores_ast path_str)
+                    (Ok ast_prog)
+                        ast_prog
+                    (Error msg)
+                        `(__chore_mod/run_without_chores ~msg)
+            _
+                `(~fail_and_exit "chore: load_and_run expects a string path")

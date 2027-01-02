@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Go & Chore (${{ matrix.os }})
+  test:
+    name: Sero & Chore (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -25,30 +25,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: true
-
-      - name: Check formatting
+      - name: Install Sero
         run: |
-          UNFORMATTED=$(gofmt -l .)
-          if [ -n "$UNFORMATTED" ]; then
-            echo "Unformatted Go files:"
-            echo "$UNFORMATTED"
-            exit 1
-          fi
+          curl -fsSL https://raw.githubusercontent.com/sero-lang/sero/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Vet
-        run: go vet ./...
+      - name: Run Sero test suites
+        run: sero test -v
 
-      - name: Go & Sero tests (with race detector)
-        run: go test -race ./...
-
-      - name: Standalone binary smoke test
+      - name: Install and smoke test chore CLI
         run: |
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/chore" .
+          sero install .
           mkdir -p "$RUNNER_TEMP/smoke"
           cat <<'EOF' > "$RUNNER_TEMP/smoke/chores.sr"
           import core/io [println]
@@ -61,6 +48,6 @@ jobs:
               Ok Nil
           EOF
           cd "$RUNNER_TEMP/smoke"
-          "$RUNNER_TEMP/chore" --version
-          OUT=$("$RUNNER_TEMP/chore" hello ci)
+          chore --list
+          OUT=$(chore hello ci)
           test "$OUT" = "hello ci"

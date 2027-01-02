@@ -1,8 +1,6 @@
 # chore
 
-A `make`-style task runner built with [`sero`](https://github.com/sero-lang/sero). `chore` compiles into a single self-contained binary (no separate `sero` installation required) and executes `./chores.sr` in the current working directory.
-
-> **Supported platforms:** Linux and macOS (`amd64`/`arm64`). Windows is not yet supported.
+A `make`-style task runner built as a pure [`sero`](https://github.com/sero-lang/sero) package. `chore` runs `./chores.sr` in the current working directory with typed CLI arguments, flags, automatic `--help` / `--list` docs, and dynamic shell tab completion.
 
 ## Example `chores.sr`
 
@@ -36,71 +34,34 @@ defchore test []
 - Each parameter is `[name Type]` or `[name Type {:desc :default :long :short}]` (supported types: `Str`, `Int`, `Bool`, `(Option Str)`, `(Option Int)`, `(Vec Str)`, `(Vec Int)`).
 - `Bool` parameters are always CLI flags (`--flag` / `-f`, defaulting to `false`).
 - Other types become named options (`--opt` / `-o`) when `:long` or `:short` is present, and positional arguments otherwise.
-- Named options and flags always expose both `--long` and `-short`, defaulting to kebab-case of `name` (`dry_run` → `--dry-run`) and the first character of `name` (`dry_run` → `-d`). Short/long collisions (including with `-h`/`--help`) are rejected.
+- Named options and flags always expose both `--long` and `-short`, defaulting to kebab-case of `name` (`dry_run` → `--dry-run`) and the first character of `name` (`dry_run` → `-d`). Short/long collisions (including with `-h`/`--help`) are rejected at macro-expansion time.
 - `;;` doc comments directly above `defchore` populate `--list` and `--help`, and each `defchore` also defines a callable top-level `defn` of the same name.
 
 ## Install
 
-### Quick install script (Linux & macOS)
+Requires [`sero`](https://github.com/sero-lang/sero) installed on your `PATH`.
 
-Download, SHA-256 verify, and install the latest published `chore` binary (including alpha releases) to `~/.local/bin/chore` (no `sudo` required; downloading via `curl` avoids macOS browser quarantine prompts):
+### Global CLI (`sero install`)
+
+Install the `chore` executable launcher into `~/.local/bin/chore`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | sh
+sero install github.com/sero-lang/chore@latest
+
+# Or from a local checkout:
+sero install .
 ```
 
-Optional overrides:
+When you run `chore` inside a project whose `pkg.xdn` declares `chore` in `dev_deps`, the launcher automatically delegates to the project's pinned version and dependency graph (so relative imports and project `dev_deps` work seamlessly). Outside matching projects, it falls back to the globally installed bundle.
+
+### Project dev dependency (`pkg.xdn`)
+
+For Sero projects, adding `chore` to `dev_deps` pins the version in `pkg.lock.xdn`, gives `sero lsp` (VS Code) full diagnostics, hover, and autocomplete on `chores.sr`, and lets contributors run tasks via `sero run chore` even without a global install:
 
 ```bash
-# Choose a custom install directory (still installs the latest release)
-curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | \
-  CHORE_INSTALL_DIR="$HOME/bin" sh
-
-# Pin a specific release tag
-curl -fsSL https://raw.githubusercontent.com/sero-lang/chore/main/install.sh | \
-  CHORE_VERSION=<tag> sh
-```
-
-### Manual prebuilt archives (Linux & macOS)
-
-Download the archive for your OS and architecture (`linux`/`darwin`, `amd64`/`arm64`) from the [GitHub Releases](https://github.com/sero-lang/chore/releases) page, extract `chore`, and place it on your `PATH`:
-
-```bash
-tar -xzf chore_<version>_<os>_<arch>.tar.gz
-chmod +x chore
-mv chore ~/.local/bin/chore
-```
-
-Verify the download checksum against `checksums.txt` from the release page:
-
-```bash
-sha256sum -c checksums.txt --ignore-missing   # Linux
-shasum -a 256 -c checksums.txt --ignore-missing # macOS
-```
-
-On macOS, prebuilt alpha binaries are ad-hoc signed (not Apple-notarized). If downloaded through a browser (rather than `curl`), clear the quarantine attribute before running:
-
-```bash
-xattr -d com.apple.quarantine ~/.local/bin/chore
-```
-
-### Install from source (Go 1.24+)
-
-```bash
-# Install directly onto PATH ($(go env GOPATH)/bin)
-go install github.com/sero-lang/chore@latest
-
-# Or, from a local checkout:
-go install .
-
-# Or build a static, stripped standalone binary:
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/chore .
-```
-
-### Verify
-
-```bash
-chore --version
+sero pkg add --dev github.com/sero-lang/chore@latest
+sero run chore --list
+sero run chore build
 ```
 
 ### Shell completion
@@ -147,7 +108,7 @@ chore --completions fish | source
 
 ## Usage
 
-Run from any directory containing a `chores.sr`:
+Run from any directory containing a `chores.sr` (via `chore` or `sero run chore`):
 
 ```bash
 chore                       # print help
@@ -156,7 +117,17 @@ chore --help                # show usage and chores
 chore help build            # show detailed help for a chore
 chore build -o ./mybin
 chore --completions zsh     # print shell completion script (bash, zsh, fish)
-chore --version             # print version info
+```
+
+## Package Layout
+
+```text
+chore/
+  pkg.xdn       # package manifest (name "chore", uri "https://github.com/sero-lang/chore")
+  main.sr       # CLI entrypoint (`sero run`, `sero install`)
+  chores.sr     # project chores
+  cli_test.sr   # end-to-end CLI, install, delegation, and bash completion tests
+  src/          # library modules (`import chore`) and unit tests (`src/chore_test.sr`)
 ```
 
 ## Development
@@ -164,8 +135,9 @@ chore --version             # print version info
 Project tasks are defined in [`chores.sr`](chores.sr):
 
 ```bash
-chore check         # gofmt + go vet + go test (includes self-hosted chore_test.sr)
-chore build         # build standalone binary to dist/chore
-chore test-sero     # run self-hosted Sero tests directly
-chore --list        # list all available chores
+sero test -v          # run unit tests (src/chore_test.sr) and CLI tests (cli_test.sr)
+sero run -- --list    # run the local entrypoint against this repo's chores.sr
+sero install .        # install local checkout to ~/.local/bin/chore
+chore check           # run tests and smoke-check the CLI entrypoint
+chore --list          # list all available chores
 ```

@@ -52,7 +52,6 @@ defn global_flag_candidates []
     [
         (Candidate {:value "--help" :desc "Show help"})
         (Candidate {:value "--list" :desc "List available chores"})
-        (Candidate {:value "--version" :desc "Show version"})
         (Candidate {:value "--completions" :desc "Print shell completion script"})
     ]
 
@@ -684,6 +683,23 @@ defn dispatch_completions [raw]
                             (Error msg)
                                 DispatchResult {:code 2 :stdout "" :stderr (format "error: {}\n" msg)}
 
+anno extract_complete_words [(Vec Str)] (Option (Vec Str))
+defn extract_complete_words [raw]
+    match (raw.nth 1)
+        None
+            None
+        (Some shell)
+            if ((supported_shell? shell).not)
+                None
+                let [after_shell (raw.drop 2)]
+                    match (after_shell.nth 0)
+                        (Some tok)
+                            if (tok.= "--")
+                                Some (after_shell.drop 1)
+                                Some after_shell
+                        None
+                            Some after_shell
+
 ;; Dispatches internal `chore --complete <shell> [--] [words...]`.
 ;; Always exits 0 without stderr noise so Tab completion fails silently on malformed queries.
 anno dispatch_complete [(Option App) (Vec Str)] DispatchResult
@@ -692,24 +708,57 @@ defn dispatch_complete [app_opt raw]
         None
             DispatchResult {:code 0 :stdout "" :stderr ""}
         (Some shell)
-            if ((supported_shell? shell).not)
-                DispatchResult {:code 0 :stdout "" :stderr ""}
-                do
-                    def after_shell (raw.drop 2)
-                    def words
-                        match (after_shell.nth 0)
-                            (Some tok)
-                                if (tok.= "--")
-                                    after_shell.drop 1
-                                    after_shell
-                            None
-                                after_shell
+            match (extract_complete_words raw)
+                None
+                    DispatchResult {:code 0 :stdout "" :stderr ""}
+                (Some words)
                     def outcome (complete_argv app_opt words)
                     DispatchResult {
                         :code 0
                         :stdout (format_complete_output shell outcome)
                         :stderr ""
                     }
+
+;; Returns true if a `--complete` query depends on chores loaded from `chores.sr`.
+;; Queries for global flags (`-`), `--completions <shell>`, invalid shells, or other
+;; global flag arguments can be answered directly without loading `chores.sr`.
+anno complete_needs_app? [(Vec Str)] Bool
+defn complete_needs_app? [raw]
+    match (extract_complete_words raw)
+        None
+            false
+        (Some words)
+            def n (words.count)
+            def prev (if (n.<= 1) [] (vec_take words (n.- 1)))
+            def cur (if (n.= 0) "" ((words.nth (n.- 1)).unwrap_or ""))
+            match (prev.nth 0)
+                None
+                    (cur.starts_with? "-").not
+                (Some first)
+                    cond
+                        (first.= "--completions")
+                            false
+                        (first.= "help")
+                            true
+                        (first.starts_with? "-")
+                            false
+                        true
+                            true
+
+;; Returns true if raw argv can be served standalone without reading or expanding `chores.sr`.
+anno needs_standalone_dispatch? [(Vec Str)] Bool
+defn needs_standalone_dispatch? [raw]
+    match (raw.nth 0)
+        None
+            false
+        (Some first)
+            cond
+                (or (first.= "--completions") (first.starts_with? "--completions="))
+                    true
+                (first.= "--complete")
+                    (complete_needs_app? raw).not
+                true
+                    false
 
 ;; Returns true if raw argv is a standalone completion request (`--completions` or `--complete`).
 anno is_completion_argv? [(Vec Str)] Bool

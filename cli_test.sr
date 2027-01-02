@@ -1,0 +1,438 @@
+import core/cmd [$! ExecError command]
+import core/conc [ensure]
+import core/fs [exists? write_file]
+import core/io [IoError]
+import core/os [env]
+import core/testing [describe test all eq ok fail]
+
+alias RunResult {:code Int :stdout Str :stderr Str}
+
+anno sero_bin [] Str
+defn sero_bin []
+    (env "SERO_BIN").unwrap_or "sero"
+
+anno make_temp_dir [] (Result Str Str)
+defn make_temp_dir []
+    try [out (($! mktemp -d).map_err ExecError.message)]
+        Ok (((:stdout out).to_utf8_lossy).trim)
+
+anno parent_dir [Str] Str
+defn parent_dir [p]
+    def trimmed (p.trim_suffix "/")
+    match (trimmed.split "/")
+        []
+            "/"
+        parts
+            def n (parts.count)
+            if (n.<= 1)
+                "/"
+                do
+                    anno take [Int (Vec Str)] (Vec Str)
+                    defn take [i acc]
+                        if (i.>= (n.- 1))
+                            acc
+                            match (parts.nth i)
+                                None acc
+                                (Some s) (take (i.+ 1) (acc.conj s))
+                    def joined ("/".join (take 0 []))
+                    if (joined.empty?) "/" joined
+
+anno find_pkg_root [] (Result Str Str)
+defn find_pkg_root []
+    try [out (($! pwd).map_err ExecError.message)]
+        def start (((:stdout out).to_utf8_lossy).trim)
+        anno walk [Str] (Result Str Str)
+        defn walk [dir]
+            if (exists? (format "{}/pkg.xdn" dir))
+                Ok dir
+                let [p (parent_dir dir)]
+                    if (p.= dir)
+                        Error (format "pkg.xdn not found above {}" start)
+                        walk p
+        walk start
+
+anno run_cmd_in [Str Str (Vec Str) (Vec [Str Str])] (Result RunResult Str)
+defn run_cmd_in [dir prog args extra_env]
+    def base_cmd
+        -> (command prog args)
+            :dir (Some dir)
+            :allow_nonzero true
+    def cmd (extra_env.reduce base_cmd (fn [c [k v]] (c.push_env k v)))
+    try [out ((cmd.run).map_err ExecError.message)]
+        Ok {
+            :code (:code out)
+            :stdout ((:stdout out).to_utf8_lossy)
+            :stderr ((:stderr out).to_utf8_lossy)
+        }
+
+anno run_chore_tool [Str (Vec Str)] (Result RunResult Str)
+defn run_chore_tool [work_dir chore_args]
+    run_cmd_in work_dir (sero_bin) (["run" "chore"].concat chore_args) []
+
+anno write_demo_pkg [Str Str] (Result Nil Str)
+defn write_demo_pkg [work_dir chore_root]
+    def manifest
+        format "name \"demo\"\nuri \"https://example.com/demo\"\n\ndev_deps\n    chore {{:path \"{}\"}}\n" chore_root
+    (write_file (format "{}/pkg.xdn" work_dir) manifest).map_err IoError.message
+
+anno write_text [Str Str] (Result Nil Str)
+defn write_text [path content]
+    (write_file path content).map_err IoError.message
+
+anno build_test_path [Str] Str
+defn build_test_path [extra_bin_dir]
+    def cur_path ((env "PATH").unwrap_or "")
+    def sb (sero_bin)
+    if (sb.includes? "/")
+        format "{}:{}:{}" extra_bin_dir (parent_dir sb) cur_path
+        format "{}:{}" extra_bin_dir cur_path
+
+def demo_chores_src
+    ("\n".join [
+        "import core/io [println]"
+        "import chore [defchore]"
+        "import \"./helpers\" [make_greeting]"
+        ""
+        ";; Greet someone"
+        "defchore greet ["
+        "    [who Str {:desc \"Name to greet\" :default \"world\"}]"
+        "    [times Int {:long \"times\" :short \"n\" :default 1 :desc \"Repeat count\"}]"
+        "    [loud Bool {:short \"l\" :desc \"Shout greeting\"}]]"
+        "    println (format \"{} x{} loud={}\" (make_greeting who) times loud)"
+        "    Ok Nil"
+        ""
+        ";; Call greet directly as a function"
+        "defchore hi []"
+        "    greet \"chore\" 2 true"
+    ]).concat "\n"
+
+def demo_helper_src
+    ("\n".join [
+        "anno make_greeting [Str] Str"
+        "defn make_greeting [who]"
+        "    format \"hello {}\" who"
+    ]).concat "\n"
+
+def completion_chores_src
+    ("\n".join [
+        "import chore [defchore]"
+        ""
+        ";; Build artifact"
+        "defchore build ["
+        "    [out Str {:short \"o\" :default \"app\" :desc \"Output binary path\"}]]"
+        "    Ok Nil"
+        ""
+        ";; Greet someone"
+        "defchore greet ["
+        "    [who Str {:desc \"Name to greet\"}]"
+        "    [times Int {:long \"times\" :short \"n\" :default 1 :desc \"Repeat count\"}]"
+        "    [loud Bool {:short \"l\" :desc \"Shout greeting\"}]]"
+        "    Ok Nil"
+        ""
+        ";; Run tests"
+        "defchore test []"
+        "    Ok Nil"
+    ]).concat "\n"
+
+describe "chore CLI"
+    describe "sero run chore (project dev_deps)"
+        test "runs bare help, help <name>, chore args/flags with ./helpers import, and direct chore calls"
+            match (find_pkg_root)
+                (Error e) (fail e)
+                (Ok root)
+                    match (make_temp_dir)
+                        (Error e) (fail e)
+                        (Ok work_dir)
+                            ensure (do ($! rm -rf ~work_dir) Nil)
+                                def helper_dir (format "{}/helpers" work_dir)
+                                def setup
+                                    try [_ (write_demo_pkg work_dir root)
+                                         _ (($! mkdir -p ~helper_dir).map_err ExecError.message)
+                                         _ (write_text (format "{}/msg.sr" helper_dir) demo_helper_src)
+                                         _ (write_text (format "{}/chores.sr" work_dir) demo_chores_src)
+                                         r_help (run_chore_tool work_dir [])
+                                         r_sub (run_chore_tool work_dir ["help" "greet"])
+                                         r_run (run_chore_tool work_dir ["greet" "alice" "-n" "3" "--loud"])
+                                         r_hi (run_chore_tool work_dir ["hi"])]
+                                        Ok [r_help r_sub r_run r_hi]
+                                match setup
+                                    (Error e) (fail e)
+                                    (Ok [r_help r_sub r_run r_hi])
+                                        all
+                                            eq (:code r_help) 0
+                                            eq (:stderr r_help) ""
+                                            ok ((:stdout r_help).includes? "chore <name> [args...] [options...]")
+                                            ok ((:stdout r_help).includes? "Greet someone")
+                                            ok ((:stdout r_help).includes? "Call greet directly as a function")
+                                            eq (:code r_sub) 0
+                                            ok ((:stdout r_sub).includes? "greet — Greet someone")
+                                            ok ((:stdout r_sub).includes? "-n, --times")
+                                            ok ((:stdout r_sub).includes? "-l, --loud")
+                                            ok ((:stdout r_sub).includes? "(default: world)")
+                                            eq (:code r_run) 0
+                                            eq (:stderr r_run) ""
+                                            eq (:stdout r_run) "hello alice x3 loud=true\n"
+                                            eq (:code r_hi) 0
+                                            eq (:stderr r_hi) ""
+                                            eq (:stdout r_hi) "hello chore x2 loud=true\n"
+
+        test "reports short-flag collisions and multi-error macro diagnostics with exact locations"
+            match (find_pkg_root)
+                (Error e) (fail e)
+                (Ok root)
+                    match (make_temp_dir)
+                        (Error e) (fail e)
+                        (Ok work_dir)
+                            ensure (do ($! rm -rf ~work_dir) Nil)
+                                def collision_src
+                                    ("\n".join [
+                                        "import chore [defchore]"
+                                        ""
+                                        ";; Colliding derived short flags"
+                                        "defchore deploy ["
+                                        "    [token Str {:long \"token\"}]"
+                                        "    [tag (Option Str) {:long \"tag\"}]]"
+                                        "    Ok Nil"
+                                    ]).concat "\n"
+                                def multi_err_src
+                                    ("\n".join [
+                                        "import chore [defchore]"
+                                        ""
+                                        "defchore broken ["
+                                        "    [extra (Vec Str)]"
+                                        "    [after Str]"
+                                        "    [ratio Float]"
+                                        "    [loud Bool {:bogus 1 :default true}]"
+                                        "    [host Str {:long \"host\"}]]"
+                                        "    Ok Nil"
+                                    ]).concat "\n"
+                                def res
+                                    try [_ (write_demo_pkg work_dir root)
+                                         _ (write_text (format "{}/chores.sr" work_dir) collision_src)
+                                         r_coll (run_chore_tool work_dir ["--list"])
+                                         _ (write_text (format "{}/chores.sr" work_dir) multi_err_src)
+                                         r_multi (run_chore_tool work_dir ["--list"])]
+                                        Ok [r_coll r_multi]
+                                match res
+                                    (Error e) (fail e)
+                                    (Ok [r_coll r_multi])
+                                        def out (:stderr r_multi)
+                                        all
+                                            eq (:code r_coll) 1
+                                            eq (:stdout r_coll) ""
+                                            ok ((:stderr r_coll).includes? "6:6: chore 'deploy': duplicate short flag '-t' (used by 'token' and 'tag')")
+                                            eq (:code r_multi) 1
+                                            eq (:stdout r_multi) ""
+                                            ok (out.includes? "6:12: chore 'broken': unsupported type 'Float' on parameter 'ratio'")
+                                            ok (out.includes? "7:17: chore 'broken': unknown option key :bogus on parameter 'loud'")
+                                            ok (out.includes? "7:35: chore 'broken': Bool flag 'loud' does not accept :default (flags always default to false)")
+                                            ok (out.includes? "8:6: chore 'broken': short flag '-h' on 'host' conflicts with built-in help flag")
+                                            ok (out.includes? "4:5: chore 'broken': variadic argument 'extra' must be the last positional argument")
+
+        test "reports missing chores.sr cleanly"
+            match (find_pkg_root)
+                (Error e) (fail e)
+                (Ok root)
+                    match (make_temp_dir)
+                        (Error e) (fail e)
+                        (Ok work_dir)
+                            ensure (do ($! rm -rf ~work_dir) Nil)
+                                def res
+                                    try [_ (write_demo_pkg work_dir root)
+                                         r (run_chore_tool work_dir [])]
+                                        Ok r
+                                match res
+                                    (Error e) (fail e)
+                                    (Ok r)
+                                        all
+                                            eq (:code r) 1
+                                            ok ((:stderr r).includes? "chore: chores.sr not found in current directory")
+
+    describe "--completions and --complete protocol"
+        test "generates completion scripts cleanly with missing or broken chores.sr and rejects invalid shells"
+            match (find_pkg_root)
+                (Error e) (fail e)
+                (Ok root)
+                    match (make_temp_dir)
+                        (Error e) (fail e)
+                        (Ok work_dir)
+                            ensure (do ($! rm -rf ~work_dir) Nil)
+                                def broken_src "import chore [defchore]\ndefchore broken [[bad Float]]\n    Ok Nil\n"
+                                def res
+                                    try [_ (write_demo_pkg work_dir root)
+                                         m_bash (run_chore_tool work_dir ["--completions" "bash"])
+                                         m_zsh (run_chore_tool work_dir ["--completions" "zsh"])
+                                         m_fish (run_chore_tool work_dir ["--completions" "fish"])
+                                         m_bad (run_chore_tool work_dir ["--completions" "powershell"])
+                                         _ (write_text (format "{}/chores.sr" work_dir) broken_src)
+                                         b_bash (run_chore_tool work_dir ["--completions" "bash"])
+                                         b_zsh (run_chore_tool work_dir ["--completions=zsh"])
+                                         b_fish (run_chore_tool work_dir ["--completions" "fish"])
+                                         b_flag (run_chore_tool work_dir ["--complete" "bash" "--" "-"])
+                                         b_shells (run_chore_tool work_dir ["--complete" "bash" "--" "--completions" ""])]
+                                        Ok [m_bash m_zsh m_fish m_bad b_bash b_zsh b_fish b_flag b_shells]
+                                match res
+                                    (Error e) (fail e)
+                                    (Ok [m_bash m_zsh m_fish m_bad b_bash b_zsh b_fish b_flag b_shells])
+                                        all
+                                            eq (:code m_bash) 0
+                                            eq (:stderr m_bash) ""
+                                            ok ((:stdout m_bash).includes? "complete -F _chore_completions chore")
+                                            eq (:code m_zsh) 0
+                                            ok ((:stdout m_zsh).includes? "#compdef chore")
+                                            eq (:code m_fish) 0
+                                            ok ((:stdout m_fish).includes? "complete -c chore -f -k -a '(__chore_complete)'")
+                                            eq (:code m_bad) 2
+                                            eq (:stdout m_bad) ""
+                                            ok ((:stderr m_bad).includes? "unsupported shell 'powershell'")
+                                            eq (:code b_bash) 0
+                                            ok ((:stdout b_bash).includes? "complete -F _chore_completions chore")
+                                            eq (:code b_zsh) 0
+                                            ok ((:stdout b_zsh).includes? "#compdef chore")
+                                            eq (:code b_fish) 0
+                                            ok ((:stdout b_fish).includes? "complete -c chore -f -k -a '(__chore_complete)'")
+                                            eq (:code b_flag) 0
+                                            eq (:stderr b_flag) ""
+                                            eq (:stdout b_flag) "nofiles\n--help\n--list\n--completions\n"
+                                            eq (:code b_shells) 0
+                                            eq (:stdout b_shells) "nofiles\nbash\nzsh\nfish\n"
+
+        test "serves --complete protocol for valid and missing chores.sr"
+            match (find_pkg_root)
+                (Error e) (fail e)
+                (Ok root)
+                    match (make_temp_dir)
+                        (Error e) (fail e)
+                        (Ok work_dir)
+                            ensure (do ($! rm -rf ~work_dir) Nil)
+                                def res
+                                    try [_ (write_demo_pkg work_dir root)
+                                         m_empty (run_chore_tool work_dir ["--complete" "bash" "--" ""])
+                                         m_dash (run_chore_tool work_dir ["--complete" "bash" "--" "-"])
+                                         _ (write_text (format "{}/chores.sr" work_dir) completion_chores_src)
+                                         v_zsh (run_chore_tool work_dir ["--complete" "zsh" "--" ""])
+                                         v_fish (run_chore_tool work_dir ["--complete" "fish" "--" "build" ""])
+                                         v_files (run_chore_tool work_dir ["--complete" "bash" "--" "build" "-o" ""])]
+                                        Ok [m_empty m_dash v_zsh v_fish v_files]
+                                match res
+                                    (Error e) (fail e)
+                                    (Ok [m_empty m_dash v_zsh v_fish v_files])
+                                        all
+                                            eq (:code m_empty) 0
+                                            eq (:stderr m_empty) ""
+                                            eq (:stdout m_empty) "nofiles\n"
+                                            eq (:code m_dash) 0
+                                            eq (:stdout m_dash) "nofiles\n--help\n--list\n--completions\n"
+                                            eq (:code v_zsh) 0
+                                            eq (:stderr v_zsh) ""
+                                            eq (:stdout v_zsh) "nofiles\nbuild:Build artifact\ngreet:Greet someone\ntest:Run tests\n"
+                                            eq (:code v_fish) 0
+                                            eq (:stdout v_fish) "nofiles\n--out\tOutput binary path\n"
+                                            eq (:code v_files) 0
+                                            eq (:stdout v_files) "files\n"
+
+    describe "sero install, project delegation, and live bash completion"
+        test "installs executable launcher via sero install ., delegates inside projects, runs standalone, and powers bash tab completion"
+            match (find_pkg_root)
+                (Error e) (fail e)
+                (Ok root)
+                    match (make_temp_dir)
+                        (Error e) (fail e)
+                        (Ok tmp)
+                            ensure (do ($! rm -rf ~tmp) Nil)
+                                def fake_home (format "{}/home" tmp)
+                                def bin_dir (format "{}/.local/bin" fake_home)
+                                def chore_bin (format "{}/chore" bin_dir)
+                                def proj_dir (format "{}/proj" tmp)
+                                def helper_dir (format "{}/helpers" proj_dir)
+                                def standalone_dir (format "{}/standalone" tmp)
+                                def bash_dir (format "{}/bash_ws" tmp)
+                                def test_path (build_test_path bin_dir)
+                                def base_env [["HOME" fake_home] ["PATH" test_path]]
+                                def standalone_chores "import core/io [println]\nimport chore [defchore]\n\n;; Say hi\ndefchore ping []\n    println \"pong\"\n    Ok Nil\n"
+
+                                anno run_bash_comp [Str Int] (Result Str Str)
+                                defn run_bash_comp [comp_words comp_cword]
+                                    def script
+                                        format "set -euo pipefail\neval \"$(chore --completions bash)\"\nCOMP_WORDS=({})\nCOMP_CWORD={}\n_chore_completions\nfor item in \"${{COMPREPLY[@]}}\"; do\n    printf '%s\\n' \"$item\"\ndone\n" comp_words comp_cword
+                                    try [r (run_cmd_in bash_dir "bash" ["-c" script] base_env)]
+                                        if ((:code r).= 0)
+                                            Ok (:stdout r)
+                                            Error (format "bash completion failed (exit {}): {}{}" (:code r) (:stdout r) (:stderr r))
+
+                                def res
+                                    try [_ (($! mkdir -p ~fake_home ~helper_dir ~standalone_dir ~bash_dir).map_err ExecError.message)
+                                         inst (run_cmd_in root (sero_bin) ["install" "."] base_env)
+                                         _ (write_demo_pkg proj_dir root)
+                                         _ (write_text (format "{}/msg.sr" helper_dir) demo_helper_src)
+                                         _ (write_text (format "{}/chores.sr" proj_dir) demo_chores_src)
+                                         r_deleg (run_cmd_in proj_dir chore_bin ["greet" "bob" "-n" "2"] base_env)
+                                         _ (write_text (format "{}/chores.sr" standalone_dir) standalone_chores)
+                                         r_stand (run_cmd_in standalone_dir chore_bin ["ping"] base_env)
+                                         _ (write_demo_pkg bash_dir root)
+                                         _ (write_text (format "{}/chores.sr" bash_dir) completion_chores_src)
+                                         _ (write_text (format "{}/foo.txt" bash_dir) "hi\n")
+                                         _ (($! mkdir -p ~(format "{}/fdir" bash_dir)).map_err ExecError.message)
+                                         c_bare (run_bash_comp "chore \"\"" 1)
+                                         c_pref (run_bash_comp "chore gr" 1)
+                                         c_glob (run_bash_comp "chore -" 1)
+                                         c_shells (run_bash_comp "chore --completions \"\"" 2)
+                                         c_help (run_bash_comp "chore help \"\"" 2)
+                                         c_build_opts (run_bash_comp "chore build \"\"" 2)
+                                         c_build_dash (run_bash_comp "chore build -" 2)
+                                         c_test_empty (run_bash_comp "chore test \"\"" 2)
+                                         c_test_dash (run_bash_comp "chore test -" 2)
+                                         c_greet_opts (run_bash_comp "chore greet alice \"\"" 3)
+                                         c_greet_after (run_bash_comp "chore greet alice --times = 3 -" 6)
+                                         c_file (run_bash_comp "chore build -o f" 3)
+                                         c_eq_file (run_bash_comp "chore build --out = f" 4)
+                                         c_eq_cur (run_bash_comp "chore build --out =" 3)
+                                         c_inline_eq (run_bash_comp "chore build --out=f" 2)]
+                                        Ok {
+                                            :inst inst
+                                            :deleg r_deleg
+                                            :stand r_stand
+                                            :c_bare c_bare
+                                            :c_pref c_pref
+                                            :c_glob c_glob
+                                            :c_shells c_shells
+                                            :c_help c_help
+                                            :c_build_opts c_build_opts
+                                            :c_build_dash c_build_dash
+                                            :c_test_empty c_test_empty
+                                            :c_test_dash c_test_dash
+                                            :c_greet_opts c_greet_opts
+                                            :c_greet_after c_greet_after
+                                            :c_file c_file
+                                            :c_eq_file c_eq_file
+                                            :c_eq_cur c_eq_cur
+                                            :c_inline_eq c_inline_eq
+                                        }
+                                match res
+                                    (Error e) (fail e)
+                                    (Ok o)
+                                        all
+                                            eq (:code (:inst o)) 0
+                                            ok (exists? chore_bin)
+                                            eq (:code (:deleg o)) 0
+                                            eq (:stdout (:deleg o)) "hello bob x2 loud=false\n"
+                                            eq (:code (:stand o)) 0
+                                            eq (:stdout (:stand o)) "pong\n"
+                                            eq (:c_bare o) "build\ngreet\ntest\n"
+                                            eq (:c_pref o) "greet\n"
+                                            eq (:c_glob o) "--help\n--list\n--completions\n"
+                                            eq (:c_shells o) "bash\nzsh\nfish\n"
+                                            eq (:c_help o) "build\ngreet\ntest\n"
+                                            eq (:c_build_opts o) "--out\n"
+                                            eq (:c_build_dash o) "--out\n--help\n"
+                                            eq (:c_test_empty o) ""
+                                            eq (:c_test_dash o) "--help\n"
+                                            eq (:c_greet_opts o) "--times\n--loud\n"
+                                            eq (:c_greet_after o) "--loud\n--help\n"
+                                            ok ((:c_file o).includes? "foo.txt")
+                                            ok ((:c_file o).includes? "fdir")
+                                            ok ((:c_eq_file o).includes? "foo.txt")
+                                            ok ((:c_eq_cur o).includes? "=foo.txt")
+                                            ok ((:c_eq_cur o).includes? "=fdir/")
+                                            ok ((:c_inline_eq o).includes? "--out=foo.txt")
+                                            ok ((:c_inline_eq o).includes? "--out=fdir/")

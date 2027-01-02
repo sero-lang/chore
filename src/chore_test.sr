@@ -1,8 +1,8 @@
 import core [Empty format]
 import core/cmd [command]
 import core/parser [parse]
-import core/testing [describe test all eq ok]
-import chore [defchore $ make_app dispatch validate_app analyze_defchore format_help format_list format_chore_help format_cmd augment_chores_ast load_chores_ast Candidate NoFiles DefaultFiles CompleteOutcome complete_argv format_complete_output completion_script dispatch_standalone]
+import core/testing [describe test all eq ok is_false]
+import chore [defchore $ make_app dispatch validate_app analyze_defchore format_help format_list format_chore_help format_cmd augment_chores_ast load_chores_ast Candidate NoFiles DefaultFiles CompleteOutcome complete_argv format_complete_output completion_script dispatch_standalone complete_needs_app? needs_standalone_dispatch?]
 
 ; Shared helper function
 anno greet_helper [Str Int Bool] (Result Nil Str)
@@ -355,7 +355,7 @@ describe "chore"
                 eq bare_vals ["greet" "deploy" "math_chore" "empty_body" "fail_step" "call_greet" "verify_values"]
                 eq ((:candidates r_pref).map (fn [c] (:value c))) ["deploy"]
                 eq (:directive r_glob) NoFiles
-                eq glob_vals ["--help" "--list" "--version" "--completions"]
+                eq glob_vals ["--help" "--list" "--completions"]
                 eq ((:candidates r_glob_c).map (fn [c] (:value c))) ["--completions"]
                 eq (:directive r_help) NoFiles
                 eq ((:candidates r_help).map (fn [c] (:value c))) ["greet"]
@@ -423,7 +423,7 @@ describe "chore"
             all
                 eq (:candidates r_bare) []
                 eq (:directive r_bare) NoFiles
-                eq ((:candidates r_glob).map (fn [c] (:value c))) ["--help" "--list" "--version" "--completions"]
+                eq ((:candidates r_glob).map (fn [c] (:value c))) ["--help" "--list" "--completions"]
                 eq ((:candidates r_shells).map (fn [c] (:value c))) ["bash" "zsh" "fish"]
 
         test "shell output formatting handles bash, zsh escaping, fish tabs, and files directive"
@@ -475,3 +475,21 @@ describe "chore"
                 eq (:code r_dup_comp) 0
                 eq (:stdout r_dup_comp) "nofiles\n--help\n"
                 eq (:stderr r_dup_comp) ""
+
+        test "needs_standalone_dispatch? bypasses chores.sr for --completions and app-independent --complete queries"
+            all
+                ok (needs_standalone_dispatch? ["--completions" "zsh"])
+                ok (needs_standalone_dispatch? ["--completions=bash"])
+                ok (needs_standalone_dispatch? ["--completions"])
+                ok (needs_standalone_dispatch? ["--complete" "bash" "--" "-"])
+                ok (needs_standalone_dispatch? ["--complete" "zsh" "--" "--completions" ""])
+                ok (needs_standalone_dispatch? ["--complete" "fish" "--" "--help" ""])
+                ok (needs_standalone_dispatch? ["--complete" "invalid" "--" ""])
+                is_false (complete_needs_app? ["--complete" "bash" "--" "-"])
+                ok (complete_needs_app? ["--complete" "bash" "--" ""])
+                ok (complete_needs_app? ["--complete" "bash" "--" "help" ""])
+                ok (complete_needs_app? ["--complete" "bash" "--" "build" "-"])
+                is_false (needs_standalone_dispatch? ["--complete" "bash" "--" ""])
+                is_false (needs_standalone_dispatch? ["--complete" "bash" "--" "build" ""])
+                is_false (needs_standalone_dispatch? ["--list"])
+                is_false (needs_standalone_dispatch? [])
